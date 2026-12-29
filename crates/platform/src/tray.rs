@@ -124,6 +124,17 @@ impl Request {
             0
         }
     }
+    /// The same request, once Explorer has taken it. It refuses to add an icon that it has, so this one is new there, and a new
+    /// icon is in sight unless it says otherwise. Ours can be older, and hidden, when Explorer has started again.
+    fn accepted(mut self) -> Self {
+        if self.what == ADD {
+            let told = if self.flags & NIF_STATE.0 != 0 { self.mask } else { 0 };
+            self.state &= told;
+            self.mask = told | NIS_HIDDEN.0;
+            self.flags |= NIF_STATE.0;
+        }
+        self
+    }
 }
 fn parse(b: &[u8]) -> Option<Request> {
     let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
@@ -730,6 +741,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
                 let Some(r) = parse(bytes) else { return through };
+                let r = if through.0 != 0 { r.accepted() } else { r };
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
@@ -1204,6 +1216,23 @@ mod tests {
         let mut asked = Asked::default();
         let icons = [Icon { hidden: true, ..seen(1) }, Icon { image: None, ..seen(2) }, Icon { guid: 0x7820_AE73, image: None, ..seen(3) }, seen(4)];
         assert_eq!(asked.missing(windows(1..=4, pid), &icons, pid, Why::Front), [1, 2]);
+    }
+    #[test]
+    fn an_icon_that_explorer_adds_anew_is_in_sight() {
+        let mut l = vec![];
+        let state = |what, state| Request { state, mask: NIS_HIDDEN.0, ..parse(&wire(what, 7, NIF_STATE.0, "")).unwrap() };
+        let add = || parse(&wire(ADD, 7, NIF_TIP.0, "x")).unwrap();
+        let mut go = |r: Request| {
+            apply(&mut l, &r, |_| None, drop);
+            l[0].hidden
+        };
+        assert!(go(state(ADD, NIS_HIDDEN.0).accepted()), "it says that it is hidden");
+        assert!(go(add()), "Explorer has it already and refuses");
+        assert!(!go(add().accepted()), "a new Explorer knows nothing of the old state");
+        assert!(go(state(MODIFY, NIS_HIDDEN.0).accepted()));
+        assert!(go(parse(&wire(MODIFY, 7, NIF_TIP.0, "y")).unwrap().accepted()), "a change says nothing of it");
+        // Only the bits in the mask count.
+        assert!(!go(Request { mask: 0, ..state(ADD, NIS_HIDDEN.0) }.accepted()));
     }
     #[test]
     fn a_version_that_went_to_explorer_is_asked_for_again() {
