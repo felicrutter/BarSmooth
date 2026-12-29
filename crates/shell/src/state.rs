@@ -79,6 +79,10 @@ pub enum Menu {
     One(String, isize),
     StartApp(String),
     StartFolder(u32),
+    /// The heading of a named group in Start, the groups a pin can move to, and the empty space.
+    StartSection(u32),
+    StartMove(Tile),
+    StartSpace,
     /// The letters all apps begin with.
     Letters,
     /// Asks first: many uninstallers do not.
@@ -166,6 +170,7 @@ pub enum Tab {
 pub enum Field {
     Search,
     FolderName,
+    SectionName,
     Todo,
     Agenda,
     Timer,
@@ -264,6 +269,13 @@ pub enum Act {
     Ungroup(u32),
     /// Put an app into a folder, or into a new one together with another.
     Group(String, Tile),
+    /// A new named group in Start, with this in it.
+    AddSection(Option<Tile>),
+    EditSection(u32),
+    MoveSection(u32, isize),
+    RemoveSection(u32),
+    /// Put a pin into a named group, or back to those without one.
+    PutTile(Tile, Option<u32>),
     /// Take over what is pinned in the Start menu of Windows.
     TakePins,
     /// Open or close a folder in the list of all apps.
@@ -752,6 +764,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
+    /// The named group whose heading is being written, and whether it is a new one.
+    pub naming: Option<(u32, bool)>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -952,6 +966,7 @@ impl State {
             field: None,
             results: vec![],
             start_folder: None,
+            naming: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

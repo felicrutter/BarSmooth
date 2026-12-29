@@ -950,6 +950,9 @@ impl Page {
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
         let (x, y) = (x - b.area.x, y - b.area.y + b.scroll);
+        if let Some((i, _)) = b.out.pin_edges.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(Zone::Between(*i));
+        }
         let (i, r) = b.out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y))?;
         let along = (x - r.x) / r.w;
         Some(Zone::at(i, if b.rtl { 1.0 - along } else { along }, (y - r.y) / r.h))

@@ -232,6 +232,8 @@ impl App {
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            // A heading is not opened by that.
+            Act::StartTile(Tile::Section(_)) => {}
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
                 let Some(f) = self.st.start_folder() else { return };
@@ -251,6 +253,19 @@ impl App {
             Act::Ungroup(id) => self.arrange(|p| p.ungroup(id)),
             Act::Group(app, with) => self.arrange(|p| {
                 p.group(&Tile::App(app), &with, tr("New folder"));
+            }),
+            Act::AddSection(tile) => {
+                let mut id = 0;
+                self.arrange(|p| id = p.add_section(tr("New group"), tile.as_ref()));
+                self.name_section(id, true);
+            }
+            Act::EditSection(id) => self.name_section(id, false),
+            Act::MoveSection(id, by) => self.arrange(|p| {
+                p.move_section(id, by);
+            }),
+            Act::RemoveSection(id) => self.arrange(|p| p.remove_section(id)),
+            Act::PutTile(tile, section) => self.arrange(|p| {
+                p.put(&tile, section);
             }),
             Act::MoveOut(id, app) => self.arrange(|p| {
                 p.move_out(id, &app);
@@ -1031,6 +1046,22 @@ impl App {
             self.show_folder(None);
         }
     }
+    /// Write over the heading of a named group.
+    fn name_section(&mut self, id: u32, new: bool) {
+        self.set_field(None);
+        let Some(name) = self.st.start_pins().section(id).map(|s| s.name.clone()) else { return };
+        self.show_focus(None);
+        // The menu of a search result can do it too, and then there is no heading to be seen.
+        if !self.st.draft(Field::Search).is_empty() {
+            self.st.drafts.insert(Field::Search, TextBox::default());
+            self.edited(Field::Search);
+        }
+        let mut name = TextBox::new(&name);
+        name.select_all();
+        self.st.drafts.insert(Field::SectionName, name);
+        self.st.naming = Some((id, new));
+        self.set_field(Some(Field::SectionName));
+    }
     pub fn show_folder(&mut self, id: Option<u32>) {
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));
@@ -1050,6 +1081,7 @@ impl App {
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
             Field::FolderName => self.set_field(None),
+            Field::SectionName => self.set_field(self.home_field()),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -1138,6 +1170,11 @@ impl App {
             Field::FolderName => {
                 if let Some(id) = self.st.start_folder().map(|f| f.id) {
                     self.arrange(|p| p.rename(id, &t));
+                }
+            }
+            Field::SectionName => {
+                if let Some((id, _)) = self.st.naming.take().filter(|_| !t.is_empty()) {
+                    self.arrange(|p| p.rename_section(id, &t));
                 }
             }
             Field::Name => self.set(|c| c.general.name = t),

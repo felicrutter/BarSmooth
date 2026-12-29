@@ -7,7 +7,7 @@ use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engi
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
-use smooth_core::start::Tile;
+use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::stats::{may_end, Process};
@@ -48,6 +48,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    // Into a named group. Without any there is nothing to choose from.
+    let regroup = |pins: &StartPins, tile: Tile| match pins.sections().next() {
+        _ if !st.cfg.search.pinned => vec![],
+        None => vec![i(g::ISLANDS, tr("New group"), Act::AddSection(Some(tile)))],
+        Some(_) => vec![i(g::ISLANDS, tr("Move to group…"), Act::Open(What::Menu(Menu::StartMove(tile))))],
+    };
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -122,6 +128,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend(start.folders().take(4).map(|f| i(g::FOLDER, &tr("Move to {}").replacen("{}", &f.name, 1), Act::Group(id.clone(), Tile::Folder(f.id)))));
                 v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
             }
+            let tile = Tile::App(id.clone());
+            if start.section_of(&tile).is_some() {
+                v.extend(regroup(&start, tile));
+            }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if st.cfg.search.all_apps && !start.contains(id) {
                 let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
@@ -136,8 +146,33 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Letters => vec![],
         Menu::StartFolder(id) => {
-            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+            let mut v = vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))];
+            v.extend(regroup(&st.start_pins(), Tile::Folder(*id)));
+            v
         }
+        Menu::StartSection(id) => {
+            let pins = st.start_pins();
+            let (at, count) = (pins.sections().position(|s| s.id == *id), pins.sections().count());
+            let mut v = vec![i(g::EDIT, tr("Rename"), Act::EditSection(*id))];
+            if at.is_some_and(|at| at > 0) {
+                v.push(i(g::UP, tr("Move up"), Act::MoveSection(*id, -1)));
+            }
+            if at.is_some_and(|at| at + 1 < count) {
+                v.push(i(g::DOWN, tr("Move down"), Act::MoveSection(*id, 1)));
+            }
+            v.extend([None, i(g::DELETE, tr("Remove group"), Act::RemoveSection(*id)), says(NOTE, tr("The apps in it stay pinned").into())]);
+            v
+        }
+        Menu::StartMove(tile) => {
+            let pins = st.start_pins();
+            let now = pins.section_of(tile).flatten();
+            let to = |id: Option<u32>, name: &str| i(if id == now { g::CHECK } else { NONE }, name, Act::PutTile(tile.clone(), id));
+            let mut v = vec![to(None, tr("Pinned"))];
+            v.extend(pins.sections().map(|s| to(Some(s.id), &s.name)));
+            v.extend([None, i(g::ADD, tr("New group"), Act::AddSection(Some(tile.clone())))]);
+            v
+        }
+        Menu::StartSpace => vec![i(g::ADD, tr("New group"), Act::AddSection(None))],
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
