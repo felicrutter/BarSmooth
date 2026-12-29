@@ -1156,7 +1156,14 @@ impl App {
             Tick::TrayClick => {
                 self.tray_click = None;
                 let ours = self.screens.iter().any(|s| s.input == wins::foreground());
-                if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
+                if ours || self.soft {
+                    // It may still be about to open something.
+                } else if self.tray_menu.is_some() {
+                    // On the bar there is nothing to close.
+                    if self.tray_in_panel() {
+                        self.tray_foreground(true);
+                    }
+                } else if self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
                     self.close(false);
                 }
             }
@@ -3154,7 +3161,7 @@ impl App {
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
         self.make_way(0);
         // On the bar nothing waits to be closed, so a slow program may take its time.
-        self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        self.later(Tick::TrayMenu, if panel { 1500 } else { 3000 });
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3182,16 +3189,24 @@ impl App {
     }
 
     fn tray_foreground(&mut self, settled: bool) {
+        let (panel, known) = (self.tray_in_panel(), |h| self.st.wins.iter().any(|w| w.hwnd == h));
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
+        let stays = wins::stays(front);
         let foreground = if front == menu.input {
             Foreground::Panel
         } else if wins::pid(util::hwnd(front)) == menu.pid {
-            Foreground::Owner
+            if panel && stays && !wins::menu_of(menu.pid, known) {
+                Foreground::Window
+            } else {
+                Foreground::Owner
+            }
         } else {
             Foreground::Elsewhere
         };
-        match menu.focus.change(foreground, settled, wins::exists(menu.window)) {
+        // Somebody has gone on to another window. While a second click may follow, the icon is still needed.
+        let left = panel && menu.focus == MenuFocus::Waiting && foreground == Foreground::Elsewhere && stays && self.tray_click.is_none();
+        match menu.focus.change(foreground, settled || left, wins::exists(menu.window)) {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
                 menu.focus = MenuFocus::App;
@@ -3200,6 +3215,8 @@ impl App {
             }
             tray_menu::Action::WaitForExit => self.later(Tick::TrayMenu, 120),
             tray_menu::Action::Clear => self.clear_tray_menu(),
+            // `Tick::TrayClick` comes back to it.
+            tray_menu::Action::Close if panel && self.tray_click.is_some() => {}
             tray_menu::Action::Close => self.close(false),
             tray_menu::Action::Restore => {
                 let input = menu.input;

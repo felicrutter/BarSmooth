@@ -632,13 +632,19 @@ impl App {
 
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
-                if !again {
+                if again {
+                    self.cancel(Tick::TrayClick);
+                } else {
                     self.tray_click = Some((i, Instant::now()));
                     self.later(Tick::TrayClick, tray::double_click_time().as_millis() as u64);
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
-            Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayMenu(i) => {
+                self.tray_click = None;
+                self.cancel(Tick::TrayClick);
+                self.tray_icon(i, at, tray::Click::Right);
+            }
 
             Act::Wallpaper(p) => {
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
@@ -939,8 +945,9 @@ impl App {
                 point = (r.x, r.y);
             }
             let (x, y, place) = screen.on_desktop(point, at.from);
-            // Some programs open their menu with the left button too.
-            if c == tray::Click::Right || self.shown.panel.is_none() {
+            // Some programs open a menu or a small window with the left button too. The second click of two is still part of
+            // the first one, and what that has brought to the front stays there.
+            if matches!(c, tray::Click::Left | tray::Click::Right) || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, place);
