@@ -186,11 +186,9 @@ impl Body {
                 continue;
             }
             let (y, h) = strip(i, self.total, k);
-            let fresh = !self.strips.contains_key(&i);
-            if fresh {
-                self.strips.insert(i, cx.gfx.layer()?);
-            }
-            let l = &self.strips[&i];
+            // Known only once it is painted and in its place, or it would never get there.
+            let fresh = if self.strips.contains_key(&i) { None } else { Some(cx.gfx.layer()?) };
+            let l = fresh.as_ref().unwrap_or_else(|| &self.strips[&i]);
             let out = &mut self.out;
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
@@ -203,13 +201,14 @@ impl Body {
                     *out = ui.done();
                 })
             })?;
-            if fresh {
+            if let Some(l) = fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                    soft_edges(cx.gfx, &l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
+                self.strips.insert(i, l);
             }
         }
         if !self.pins.is_empty() || !self.out.pin_cells.is_empty() && cx.st.pin_drag.is_some() {
@@ -401,6 +400,8 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     sprite: Sprite,
+    /// It has come in whole. Painting can fail on the way, and then it comes in again.
+    done: bool,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
     /// On the picture, and a part of it, so it grows and hops along. Painted apart, for it reaches over the edge.
@@ -529,26 +530,27 @@ impl Page {
         }
     }
     /// Put a scrolled part where the chrome has left room for it. It stays where it was scrolled to,
-    /// unless it shows something else now.
-    fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<Option<Body>> {
+    /// unless it shows something else now. What is on the page is always in `slot`, also when painting fails: nobody could
+    /// take it away again otherwise.
+    fn lay(&mut self, cx: &Cx, w: &What, slot: &mut Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<()> {
         let Some((area, total)) = room else {
-            match was {
+            match slot.take() {
                 Some(b) if swap => self.retire(cx, b)?,
                 Some(b) => self.drop_part(&b.clip),
                 None => {}
             }
-            return Ok(None);
+            return Ok(());
         };
-        let mut b = match was {
+        let b = match slot {
             Some(b) if !swap && b.area == area && b.total == total && b.day == day => b,
-            was => {
-                let mut b = Body::new(cx, &self.root, area, total, day)?;
+            slot => {
+                let was = slot.replace(Body::new(cx, &self.root, area, total, day)?);
+                let b = slot.as_mut().unwrap();
                 if swap {
-                    b.scroll = 0.0;
-                    fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     if let Some(old) = was {
                         self.retire(cx, old)?;
                     }
+                    fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                 } else if let Some(old) = was {
                     self.drop_part(&old.clip);
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
@@ -560,16 +562,14 @@ impl Page {
             }
         };
         b.paint(cx, w, true)?;
-        b.middle(cx, w)?;
-        Ok(Some(b))
+        b.middle(cx, w)
     }
 
     /// The list that was there fades out under the new one, then goes.
     fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
         let out = cx.motion.content_out();
-        fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
-        Ok(())
+        fade(&old.clip, None, 0.0, out, Duration::ZERO)
     }
 
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
@@ -604,9 +604,10 @@ impl Page {
         self.out = out;
         self.parts(cx, soft)?;
         self.sprites(cx)?;
-        let (body, day) = (self.body.take(), self.day.take());
-        self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
-        self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
+        let (mut body, mut day) = (self.body.take(), self.day.take());
+        let laid = self.lay(cx, w, &mut body, self.out.body, None, swap).and_then(|_| self.lay(cx, w, &mut day, self.out.day, Some(cx.st.day), false));
+        (self.body, self.day) = (body, day);
+        laid?;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -742,20 +743,18 @@ impl Page {
         Ok(())
     }
 
-    /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
+    /// Match the sprites on screen with the ones the view declared: move, change, add, remove. All that are on screen stay
+    /// known when painting one fails, or they would be left there for good, next to those that take their place.
     fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
         let edge = cx.st.cfg.bar.edge;
         let (long, deep) = edge.turn((self.size.w, self.size.h));
-        let list = std::mem::take(&mut self.out.sprites);
-        let first = self.sprites.is_empty();
-        let mut old = std::mem::take(&mut self.sprites);
-        for s in &list {
+        let first = !self.sprites.values().any(|l| l.done);
+        for s in &self.out.sprites {
             let r = px(s.r, k);
-            let was = old.remove(&s.key);
-            let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
+            let live = self.sprites.entry(s.key.clone()).or_insert_with(|| Live { sprite: s.clone(), done: false, pic: None, dot: None, badge: None });
+            let fresh = !live.done;
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -813,10 +812,11 @@ impl Page {
             }
             live.wear(cx, s)?;
             live.sprite = s.clone();
-            self.sprites.insert(s.key.clone(), live);
+            live.done = true;
         }
         let out = cx.motion.popover();
-        for (_, l) in old {
+        let list = &self.out.sprites;
+        for (_, l) in self.sprites.extract_if(|key, _| !list.iter().any(|s| s.key == *key)) {
             let v: Visual = match (&l.pic, &l.dot) {
                 (Some((holder, l)), _) => {
                     zoom(&l.visual, None, 0.4, out)?;
@@ -825,10 +825,9 @@ impl Page {
                 (_, Some(d)) => d.visual.cast()?,
                 _ => continue,
             };
+            self.gone.push((self.above.clone(), v.clone(), Instant::now() + out));
             fade(&v, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((self.above.clone(), v, Instant::now() + out));
         }
-        self.out.sprites = list;
         // New ones came in on top.
         self.raise_held()
     }
@@ -1331,6 +1330,30 @@ mod tests {
         assert!(!hover_neighbors(a, c));
         assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
         assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
+    }
+    #[test]
+    fn nothing_is_left_behind_when_painting_fails() {
+        let easel = crate::ui::tests::Easel::new();
+        let (gfx, st) = (&easel.gfx, crate::ui::tests::state());
+        let lens = Lens::new(gfx).unwrap();
+        let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx: crate::ui::tests::screen(1080.0), scale: 1.0, lens: &lens };
+        let glass = Glass::new(gfx, (1920.0, 1080.0)).unwrap();
+        let mut page = Page::new(&cx, &glass).unwrap();
+        let show = |page: &mut Page, all: &[(&str, f32)]| {
+            page.out.sprites =
+                all.iter().map(|(key, w)| Sprite { key: key.to_string(), r: rect(0.0, 0.0, *w, 30.0), draw: crate::ui::Drawn::Letter("A".into()), badge: None, magnify: false }).collect();
+            let done = page.sprites(&cx).is_ok();
+            // What is still fading out goes by itself.
+            let there = page.above.Children().unwrap().Count().unwrap() as usize - page.gone.len();
+            (done, page.out.sprites.len(), page.sprites.len(), there)
+        };
+        // No surface can be this wide.
+        const FAILS: f32 = 1e30;
+        assert_eq!(show(&mut page, &[("a", 30.0), ("b", 30.0)]), (true, 2, 2, 2));
+        assert_eq!(show(&mut page, &[("c", FAILS), ("a", 30.0)]), (false, 2, 3, 3), "all that is on screen is known");
+        assert_eq!(show(&mut page, &[("a", FAILS)]), (false, 1, 3, 3));
+        assert_eq!(show(&mut page, &[("a", 30.0), ("c", 30.0)]), (true, 2, 2, 2));
+        assert_eq!(show(&mut page, &[]), (true, 0, 0, 0));
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

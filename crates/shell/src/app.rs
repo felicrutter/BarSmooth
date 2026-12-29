@@ -22,6 +22,7 @@ use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::repaint::Repaint;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -151,9 +152,6 @@ struct TrayMenu {
     focus: MenuFocus,
 }
 
-/// How often painting is tried again after it failed, with twice the time in between each time: a minute in all. After
-/// that it waits for something that has everything painted.
-const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
@@ -366,7 +364,9 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
-    unpainted: u32,
+    unpainted: Repaint,
+    /// The glass or the pages could not be made anew. The next refresh hears of it.
+    unstyled: bool,
     /// What the pill of an upright bar has said last, see `State::pill_news`.
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
@@ -542,7 +542,8 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
-            unpainted: 0,
+            unpainted: Repaint::default(),
+            unstyled: false,
             told: None,
             tray_click: None,
             tray_hover: Default::default(),
@@ -716,7 +717,7 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
-        let mut failed = false;
+        let mut failed = std::mem::take(&mut self.unstyled);
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -727,7 +728,7 @@ impl App {
                 s.recover_thumbs();
             }
             self.restyle();
-            (failed, whole) = (false, true);
+            (failed, whole) = (std::mem::take(&mut self.unstyled), true);
             for s in &mut self.screens {
                 failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
             }
@@ -735,12 +736,11 @@ impl App {
         if !failed {
             // Others may have been painted while the one that failed was not asked.
             if whole {
-                self.unpainted = 0;
+                self.unpainted.done();
             }
-        } else if self.unpainted < PAINT_AGAIN {
+        } else if let Some(ms) = self.unpainted.failed() {
             // What has changed is forgotten by now, and a page may be half done, so everything starts over.
-            self.after(Tick::Restyle, 250 << self.unpainted);
-            self.unpainted += 1;
+            self.after(Tick::Restyle, ms);
         }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -1157,7 +1157,14 @@ impl App {
             Tick::TrayClick => {
                 self.tray_click = None;
                 let ours = self.screens.iter().any(|s| s.input == wins::foreground());
-                if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
+                if ours || self.soft {
+                    // It may still be about to open something.
+                } else if self.tray_menu.is_some() {
+                    // On the bar there is nothing to close.
+                    if self.tray_in_panel() {
+                        self.tray_foreground(true);
+                    }
+                } else if self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
                     self.close(false);
                 }
             }
@@ -2044,7 +2051,7 @@ impl App {
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            self.unstyled |= s.restyle(&self.st, self.motion, solid, wall).is_err();
         }
         self.dirty = topic::ALL;
     }
@@ -2105,17 +2112,19 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
-            if self.gfx.recover() {
-                for s in &mut self.screens {
-                    s.recover_thumbs();
-                }
+            let lost = self.gfx.recover();
+            // By now the next try may be half a minute away, or there is none left.
+            if self.unpainted.woke() || lost {
+                self.cancel(Tick::Restyle);
                 self.restyle();
-            } else {
-                for s in &mut self.screens {
-                    s.check_thumbs();
-                }
             }
             for s in &mut self.screens {
+                if lost {
+                    s.recover_thumbs();
+                } else {
+                    s.check_thumbs();
+                }
+                s.stand();
                 s.check_strip(&self.st);
                 s.settle();
             }
@@ -3169,7 +3178,7 @@ impl App {
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
         self.make_way(0);
         // On the bar nothing waits to be closed, so a slow program may take its time.
-        self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        self.later(Tick::TrayMenu, if panel { 1500 } else { 3000 });
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3197,16 +3206,24 @@ impl App {
     }
 
     fn tray_foreground(&mut self, settled: bool) {
+        let (panel, known) = (self.tray_in_panel(), |h| self.st.wins.iter().any(|w| w.hwnd == h));
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
+        let stays = wins::stays(front);
         let foreground = if front == menu.input {
             Foreground::Panel
         } else if wins::pid(util::hwnd(front)) == menu.pid {
-            Foreground::Owner
+            if panel && stays && !wins::menu_of(menu.pid, known) {
+                Foreground::Window
+            } else {
+                Foreground::Owner
+            }
         } else {
             Foreground::Elsewhere
         };
-        match menu.focus.change(foreground, settled, wins::exists(menu.window)) {
+        // Somebody has gone on to another window. While a second click may follow, the icon is still needed.
+        let left = panel && menu.focus == MenuFocus::Waiting && foreground == Foreground::Elsewhere && stays && self.tray_click.is_none();
+        match menu.focus.change(foreground, settled || left, wins::exists(menu.window)) {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
                 menu.focus = MenuFocus::App;
@@ -3215,6 +3232,8 @@ impl App {
             }
             tray_menu::Action::WaitForExit => self.later(Tick::TrayMenu, 120),
             tray_menu::Action::Clear => self.clear_tray_menu(),
+            // `Tick::TrayClick` comes back to it.
+            tray_menu::Action::Close if panel && self.tray_click.is_some() => {}
             tray_menu::Action::Close => self.close(false),
             tray_menu::Action::Restore => {
                 let input = menu.input;

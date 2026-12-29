@@ -954,6 +954,13 @@ impl Overlay {
             self.thumbs_at = Some(Instant::now());
         }
     }
+    /// Put both windows back where they belong. When a screen goes away for a moment, Windows may move them or make them
+    /// smaller, and we only place them again when something else about them changes.
+    pub fn stand(&self) {
+        let (r, b) = (strip_rect(&self.m, self.edge, self.reach), self.input_bounds);
+        win::place(self.show, r.left, r.top, r.right - r.left, r.bottom - r.top);
+        win::place(self.input, self.m.x + b.0, self.m.y + b.1, b.2, b.3);
+    }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
         for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
