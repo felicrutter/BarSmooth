@@ -475,6 +475,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// The rows lie next to each other, in the middle of the screen.
+    pub packed: bool,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -694,7 +696,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
-        (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        (self.left, self.order, self.right, self.packed) = (new.left, new.order, new.right, new.packed);
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -1134,6 +1136,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            packed: false,
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1759,7 +1762,9 @@ mod tests {
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
+        b.packed = true;
         b.reset_layout();
+        assert!(!b.packed);
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
     }
     #[test]

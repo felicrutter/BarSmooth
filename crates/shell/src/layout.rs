@@ -32,6 +32,11 @@ pub fn mirrored(st: &State) -> bool {
     st.rtl && !st.cfg.bar.edge.upright()
 }
 
+/// Which end of the bar an island is at. In packed rows none is at an end.
+fn zone(st: &State, i: Island) -> Option<Zone> {
+    st.cfg.bar.zone(i).map(|z| if st.cfg.bar.packed { Zone::Middle } else { z })
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units, in the order one reads, or from top to bottom. Fills
 /// in `ctx.apps`. `grown`: an island that has turned into a panel of that size; the others make room for it. Beside an
 /// upright bar there is room enough without that.
@@ -75,13 +80,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = long(*ctx, Island::Apps);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    let mut placed = rows([&left, &middle, &right], width, GAP, margin, bar.packed);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
-        let hold = match bar.zone(i) {
+        let hold = match zone(st, i) {
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
-            _ if bar.zone(Island::Pill) != Some(Zone::Middle) => 0.5,
+            _ if zone(st, Island::Pill) != Some(Zone::Middle) => 0.5,
             _ => match at(i).cmp(&at(Island::Pill)) {
                 Ordering::Less => 1.0,
                 Ordering::Equal => 0.5,
@@ -166,7 +171,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
     let far = (whole - st.cfg.bar.distance - len).floor();
-    match st.cfg.bar.zone(Island::Pill) {
+    match zone(st, Island::Pill) {
         Some(Zone::Left) => {
             if mirrored(st) {
                 far
@@ -186,11 +191,10 @@ pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
 }
 /// Keep an open panel where it is although its row has become wider or narrower.
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
-    let zone = |k: Island| st.cfg.bar.zone(k);
     // From where the row begins, and back again.
     let from = |x: f32, w: f32| if mirrored(st) { ctx.w - x - w } else { x };
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
-    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
+    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(st, *k) == zone(st, i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
@@ -513,6 +517,42 @@ mod tests {
         }
     }
     #[test]
+    fn islands_keep_together_on_every_screen() {
+        let sh = shared();
+        for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (960.0, 540.0), (720.0, 1280.0)] {
+            for edge in Edge::ALL.iter().copied() {
+                let (mut ctx, mut st) = screen(w, h);
+                spread(&mut st);
+                (st.cfg.bar.edge, st.cfg.bar.packed) = (edge, true);
+                let whole = edge.turn((w, h)).0;
+                let seats = |v: &[(Island, Rect)]| v.iter().map(|p| edge.seat((w, h), p.1)).collect::<Vec<_>>();
+                let rest = islands(&st, &sh, &mut ctx, None);
+                let all = seats(&rest);
+                // The pill of an upright bar lies in its place and may be shorter than that.
+                let even = |p: &[Seat]| (p[1].at - p[0].end() - GAP).abs() < 0.01;
+                assert!(edge.upright() || all.windows(2).all(even), "{edge:?}: {rest:?} on {w}");
+                assert!(all.windows(2).all(|p| p[0].end() + GAP <= p[1].at + 0.01), "{edge:?}: {rest:?} on {w}");
+                assert!((all[0].at - (whole - all.last().unwrap().end())).abs() <= 1.0 && all[0].at >= MARGIN, "{edge:?}: {rest:?} on {w}");
+                // The same islands find room as without it.
+                st.cfg.bar.packed = false;
+                assert!(islands(&st, &sh, &mut ctx, None).iter().map(|p| p.0).eq(rest.iter().map(|p| p.0)));
+                st.cfg.bar.packed = true;
+                // The pill comes out alone where the row is, and a panel stays over its island if there is room.
+                assert_eq!(alone(&st, ctx, 100.0), ((whole - 100.0) / 2.0).round());
+                for (i, s) in [(Island::Status, (384.0, 500.0)), (Island::Pill, (456.0, 500.0)), (Island::Apps, (600.0, 500.0))] {
+                    let v = islands(&st, &sh, &mut ctx, Some((i, s)));
+                    let open = seats(&v);
+                    assert!(open.windows(2).all(|p| p[0].end() + GAP <= p[1].at + 0.01), "{edge:?}: {v:?} on {w}");
+                    assert!(open.iter().all(|s| s.at >= MARGIN && s.end() <= whole - MARGIN), "{edge:?}: {v:?} on {w}");
+                    if whole >= 1920.0 && !edge.upright() {
+                        let pill = |v: &[(Island, Rect)]| v.iter().find(|p| p.0 == Island::Pill).unwrap().1.cx();
+                        assert!((pill(&v) - pill(&rest)).abs() <= 1.0, "{i:?} moves the pill: {v:?}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn what_is_clicked_stays_longer_than_what_is_read() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1000.0, 900.0);
@@ -524,11 +564,12 @@ mod tests {
     #[test]
     fn an_open_panel_stays_where_it_is_when_its_row_grows() {
         let sh = shared();
-        for right in [false, true] {
+        for (right, packed) in [(false, false), (true, false), (true, true)] {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
             if right {
                 spread(&mut st);
             }
+            st.cfg.bar.packed = packed;
             let open = Some((Island::Status, (384.0, 500.0)));
             let was = islands(&st, &sh, &mut ctx, open);
             let x = was.iter().find(|p| p.0 == Island::Status).unwrap().1.x;

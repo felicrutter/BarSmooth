@@ -370,6 +370,9 @@ one of them at most). `core/layout.rs` places them.
 - The middle row is centred, whatever is at the ends. It steps aside only when one of them needs the room, and they never lie on each other.
 - When there is not enough room, the apps take fewer places first, down to four. Then islands go: those that are read before those that are clicked, and
   of these the one furthest from the pill. The pill, the apps and the clock always stay.
+- Told to keep together (`bar.packed`), the three rows are one, in the middle of the screen. It is the same row that they become when there is
+  no room for three, so a bar that fills up does not jump. Each island still belongs to its row, and goes back there when that is switched off.
+  Dragged over the place where two rows meet, it changes the row only once it passes a neighbour of the other one.
 - A panel that grows out of an island at an end opens towards the middle, and moves only those it touches.
 - A dragged island goes to the place that would be closest to where it is held (`drop_at`). That is worked out from the pointer alone, not from what the
   bar looks like in the meantime, or a wide island would jump to and fro.

@@ -376,6 +376,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.packed",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -698,6 +699,10 @@ fn bar(l: &mut List) {
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
+    // Without islands at the ends there is nothing to bring together.
+    if cfg.bar.packed || !(cfg.bar.left.is_empty() && cfg.bar.right.is_empty()) {
+        l.toggle(tr("Keep the islands together"), tr("Those at the ends move next to the ones in the middle"), cfg.bar.packed, |c| c.bar.packed ^= true);
+    }
     l.pick(
         tr("Background behind the bar"),
         tr("One strip of glass from side to side"),
