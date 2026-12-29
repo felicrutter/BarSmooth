@@ -141,6 +141,9 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+Another program may hold a modifier back in its own hook and send it later. Grab And Move of PowerToys does it with Alt until the next key comes. If
+we have seen Alt and Windows has not, Tab goes to the other hooks first and we decide after them; whoever saw that press gets its release too.
+
 The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
 front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
 
