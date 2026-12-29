@@ -32,6 +32,7 @@ pub mod qr;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
+pub mod repaint;
 pub mod search;
 pub mod secrets;
 pub mod start;
