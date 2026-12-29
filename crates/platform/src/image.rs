@@ -197,14 +197,30 @@ fn premultiply(p: &mut Pixels) {
         }
     }
 }
+/// An icon in black and white has no bitmap for its colours. The upper half of its mask says what is transparent, the lower
+/// half what is white. Where both are set it would turn the background around; that is drawn in white.
+fn from_mask(mut m: Pixels) -> Option<Pixels> {
+    let half = m.bgra.len() / 2;
+    let (clear, light) = m.bgra.split_at_mut_checked(half).filter(|_| m.h.is_multiple_of(2))?;
+    for (q, l) in clear.as_chunks_mut::<4>().0.iter_mut().zip(light.as_chunks::<4>().0) {
+        let a = if q[0] == 0 || l[0] != 0 { 255 } else { 0 };
+        *q = [l[0], l[1], l[2], a];
+    }
+    m.bgra.truncate(half);
+    Some(Pixels { h: m.h / 2, ..m })
+}
 pub fn from_hicon(icon: HICON) -> Option<Pixels> {
     unsafe {
         let mut i = ICONINFO::default();
         GetIconInfo(icon, &mut i).ok()?;
-        let color = (!i.hbmColor.is_invalid()).then(|| from_hbitmap(i.hbmColor)).flatten();
+        let plain = i.hbmColor.is_invalid();
+        let color = (!plain).then(|| from_hbitmap(i.hbmColor)).flatten();
         let mask = from_hbitmap(i.hbmMask);
         let _ = DeleteObject(i.hbmColor.into());
         let _ = DeleteObject(i.hbmMask.into());
+        if plain {
+            return from_mask(mask?);
+        }
         let mut p = color?;
         if p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0) {
             // An old icon without alpha: the mask says what is transparent.
@@ -329,6 +345,19 @@ mod tests {
         let mut shaped = square();
         shaped.bgra[3] = 0;
         assert_eq!(alpha(&round_off(shaped), 31, 0), 255);
+    }
+    #[test]
+    fn an_icon_in_black_and_white_has_a_picture() {
+        // The first four columns: black, white, nothing, and the background turned around.
+        let (and, xor) = ([0b0011_1111u8, 255, 255, 255].repeat(32), [0b0101_0000u8, 0, 0, 0].repeat(32));
+        let p = unsafe {
+            let icon = CreateIcon(None, 32, 32, 1, 1, and.as_ptr(), xor.as_ptr()).unwrap();
+            let p = from_hicon(icon);
+            let _ = DestroyIcon(icon);
+            p.unwrap()
+        };
+        assert_eq!((p.w, p.h, p.bgra.len()), (32, 32, 32 * 32 * 4));
+        assert_eq!(p.bgra.as_chunks::<4>().0[..5], [[0, 0, 0, 255], [255; 4], [0; 4], [255; 4], [0; 4]]);
     }
     #[test]
     fn trimming_keeps_the_drawing() {
