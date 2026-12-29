@@ -102,6 +102,8 @@ pub enum Msg {
     Name(String, String),
     /// What the user is called.
     User(String),
+    /// The task that starts Smooth faster was made or removed, or not.
+    FastStart(bool, windows::core::Result<()>),
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
@@ -403,6 +405,11 @@ pub fn describe(link: &Link, exe: String) {
 pub fn user(link: &Link) {
     let link = link.clone();
     thread("user", move || link.send(Msg::User(os::util::user_name())));
+}
+/// Make or remove the task that starts Smooth faster.
+pub fn fast_start(link: &Link, on: bool) {
+    let link = link.clone();
+    thread("logon", move || link.send(Msg::FastStart(on, crate::install::change_task(on))));
 }
 /// Ask Windows what is pinned in its Start menu.
 pub fn start_pins(link: &Link) {

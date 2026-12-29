@@ -547,6 +547,9 @@ fn general(l: &mut List) {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
     }
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+    if st.autostart {
+        l.switch(tr("Start faster"), tr("With a scheduled task. Some virus scanners may object"), st.fast_start, Act::FastStart(!st.fast_start));
+    }
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
     stand_ins(l);

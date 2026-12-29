@@ -386,6 +386,8 @@ pub enum Act {
     Here,
     Set(Change),
     Autostart(bool),
+    /// With a task besides the entry.
+    FastStart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
@@ -789,6 +791,9 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub fast_start: bool,
+    /// The Task Scheduler has not answered yet.
+    pub task_busy: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -970,6 +975,8 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            fast_start: false,
+            task_busy: false,
             installed: false,
             settings_at: (0.0, 0.0),
         }

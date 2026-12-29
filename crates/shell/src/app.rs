@@ -453,6 +453,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.fast_start = crate::install::fast_start();
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
@@ -1826,6 +1827,15 @@ impl App {
                 st.user = name;
                 self.dirty = topic::ALL;
             }
+            Msg::FastStart(on, done) => {
+                st.task_busy = false;
+                let done = done.and_then(|_| crate::install::mark_fast(on));
+                st.fast_start = crate::install::fast_start();
+                self.dirty |= topic::VIEW;
+                if let Err(e) = done {
+                    self.say(tr("That did not work"), &e.message());
+                }
+            }
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
@@ -2846,6 +2856,9 @@ impl App {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
+                if !self.st.task_busy {
+                    self.st.fast_start = crate::install::fast_start();
+                }
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}

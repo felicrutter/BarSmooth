@@ -709,7 +709,15 @@ impl App {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
+                self.st.fast_start = crate::install::fast_start();
                 self.dirty |= topic::VIEW;
+            }
+            Act::FastStart(on) => {
+                if !self.st.task_busy {
+                    (self.st.task_busy, self.st.fast_start) = (true, on);
+                    jobs::fast_start(&self.link, on);
+                    self.dirty |= topic::VIEW;
+                }
             }
             Act::Install => {
                 if let Err(e) = crate::install::begin() {

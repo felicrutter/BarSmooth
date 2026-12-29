@@ -58,7 +58,8 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", args == smooth_core::logon::QUIET),
+        smooth_core::logon::TASK => install::from_task(),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -87,11 +88,13 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+/// `quiet`: Windows starts it twice at sign-in, by the task and by the entry, and the second one has nothing to say.
+fn run(trial: bool, quiet: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // One that is about to end no longer answers. Then this one takes its place.
-        if win::call(win::Call::Show).is_some() || since.elapsed() > Duration::from_secs(5) {
+        let there = if quiet { win::there() } else { win::call(win::Call::Show).is_some() };
+        if there || since.elapsed() > Duration::from_secs(5) {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
