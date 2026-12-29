@@ -5,7 +5,7 @@ use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
-use smooth_core::start::Tile;
+use smooth_core::start::{counts, Drag, Tile};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
@@ -23,6 +23,8 @@ const LINE: f32 = 34.0;
 /// What stands above the recent files and all apps.
 const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
+/// What stands in a named group without apps.
+const HINT: f32 = 44.0;
 /// All apps as a list: a letter, and an app or a folder.
 const LETTER: f32 = 30.0;
 const APP: f32 = 42.0;
@@ -82,13 +84,27 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
+/// Whether the pins are to be seen at the moment.
+pub fn pinned(st: &State) -> bool {
+    st.cfg.search.pinned && !searching(st)
+}
+/// How tall one section of the pins is without its heading. Only the ungrouped ones can take up no room at all.
+fn section_height(rows: usize, named: bool) -> f32 {
+    match rows {
+        0 if named => HINT,
+        n => n as f32 * TILE,
+    }
+}
+
 /// Of the pins with their heading, up to that many rows of them.
 fn pins_height(st: &State, most: usize) -> f32 {
     if !st.cfg.search.pinned {
         return 0.0;
     }
-    let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
-    HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
+    let counts = st.cfg.bar.start_pins.as_ref().map_or_else(|| vec![st.pins().len()], |p| counts(&p.tiles(None).unwrap_or_default()));
+    let rows = |n: usize| n.div_ceil(cols(st, false));
+    let all = if counts.len() == 1 { rows(counts[0]).max(1) as f32 * TILE } else { counts.iter().enumerate().map(|(i, n)| section_height(rows(*n), i > 0)).sum::<f32>() };
+    HEADER + (all + (counts.len() - 1) as f32 * HEADING).min(most as f32 * TILE)
 }
 fn files_height(st: &State) -> f32 {
     match recent(st) {
@@ -142,7 +158,9 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    ui.out.body = Some((a, list_height(st)));
+    // While a pin is held, another named group may need one more row for it. Said from the start, the list stays the same one.
+    let more = if st.pin_drag.as_ref().is_some_and(|d| d.folder.is_none() && counts(&d.tiles).len() > 1) { TILE } else { 0.0 };
+    ui.out.body = Some((a, list_height(st) + more));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
@@ -240,6 +258,7 @@ pub fn drag_icon(ui: &Ui, tile: &Tile) {
                 folder_icon(ui, r, f.apps.iter().map(String::as_str));
             }
         }
+        Tile::Section(_) => {}
     }
 }
 
@@ -303,43 +322,94 @@ pub fn paint_tile(ui: &Ui, r: Rect, tile: &Tile, group: Option<&str>) {
             folder_icon(ui, icon, f.apps.iter().map(String::as_str).chain(group));
             tile_name(ui, r, &f.name);
         }
+        (Tile::Section(id), _) => {
+            let Some(s) = pins.and_then(|p| p.section(*id)) else { return };
+            ui.text(&s.name, r.inset(6.0, 0.0), 13.0, 600, ui.c.dim);
+        }
     }
     if group.is_some() {
         ui.p.stroke(q.inset(1.0, 1.0), 15.0, 2.0, ui.c.accent);
     }
 }
 
+/// Give every tile its cell and every heading a line, and say where else a held pin can go. `now` is how many tiles are in each
+/// section, `before` how many there were when it was picked up: a section keeps its rows, or the others would jump about under the pointer.
+/// Returns where the sections without apps are.
+fn place(out: &mut Out, a: &mut Rect, before: &[usize], now: &[usize], cols: usize) -> Vec<Rect> {
+    let mut hints = vec![];
+    let mut end = 0;
+    for (n, (was, is)) in before.iter().zip(now).enumerate() {
+        if n > 0 {
+            let r = a.cut_top(HEADING);
+            let (above, below) = (rect(r.x, r.y, r.w, r.h / 2.0), rect(r.x, r.cy(), r.w, r.h / 2.0));
+            out.pin_cells.push(r);
+            out.pin_edges.extend([(end, above), (end + 1, below)]);
+            end += 1;
+        } else if *is == 0 && now.len() > 1 {
+            // Nothing is ungrouped. The heading above it takes a pin instead.
+            out.pin_edges.push((0, rect(a.x, a.y - HEADER, a.w, HEADER)));
+        }
+        end += is;
+        let rows = (*was).max(*is).div_ceil(cols);
+        if rows == 0 && n > 0 {
+            let r = a.cut_top(HINT);
+            out.pin_edges.push((end, r));
+            hints.push(r);
+        }
+        for r in (0..rows).flat_map(|_| a.cut_top(TILE).columns(cols, 0.0)) {
+            if out.pin_cells.len() < end {
+                out.pin_cells.push(r);
+            } else {
+                out.pin_edges.push((end, r));
+            }
+        }
+    }
+    hints
+}
+
 fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
     let st = ui.st;
     let cols = cols(st, folder.is_some());
     let drag = st.pin_drag.as_ref().filter(|d| d.folder == folder);
-    let tiles = st.start_pins().tiles(folder).unwrap_or_default();
+    let tiles = drag.map_or_else(|| st.start_pins().tiles(folder).unwrap_or_default(), |d| d.tiles.clone());
+    let shown = drag.map_or_else(|| tiles.clone(), Drag::shown);
     if tiles.is_empty() && folder.is_none() {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, ui.c.faint);
     }
-    for row in tiles.chunks(cols) {
-        for (i, r) in a.cut_top(TILE).columns(cols, 0.0).into_iter().enumerate() {
-            ui.out.pin_cells.push(r);
-            let Some(tile) = row.get(i) else { continue };
-            if drag.is_some() {
-                continue;
+    for r in place(&mut ui.out, a, &counts(&tiles), &counts(&shown), cols) {
+        ui.text(tr("Drag apps here"), r.inset(6.0, 0.0), 13.0, 400, ui.c.faint);
+    }
+    for (n, tile) in shown.iter().enumerate().filter(|_| drag.is_none()) {
+        let r = ui.out.pin_cells[n];
+        let q = r.inset(4.0, 3.0);
+        let act = Act::StartTile(tile.clone());
+        match tile {
+            Tile::App(id) => {
+                ui.spot(q, &st.app_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
             }
-            let q = r.inset(4.0, 3.0);
-            let act = Act::StartTile(tile.clone());
-            match tile {
-                Tile::App(id) => {
-                    ui.spot(q, &st.app_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
-                }
-                Tile::Folder(id) => {
-                    let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
-                    let s = ui.spot(q, &f.name, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::StartFolder(*id)));
-                    s.detail = tr("Folder").into();
-                    s.tip = Some(f.name.clone());
-                }
+            Tile::Folder(id) => {
+                let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
+                let s = ui.spot(q, &f.name, 16.0, act);
+                s.alt = Act::Open(What::Menu(Menu::StartFolder(*id)));
+                s.detail = tr("Folder").into();
+                s.tip = Some(f.name.clone());
             }
-            paint_tile(ui, r, tile, None);
+            Tile::Section(id) => {
+                if let Some((_, new)) = st.naming.filter(|n| n.0 == *id && st.field == Some(Field::SectionName)) {
+                    ui.field(rect(r.x, r.y + 2.0, r.w.min(280.0), r.h - 4.0), Field::SectionName, tr("Group name"), None, 13.0);
+                    // It comes after the others and may be out of sight.
+                    ui.out.centre = new.then_some(r);
+                    continue;
+                }
+                let Some(s) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.section(*id)) else { continue };
+                let w = (ui.p.measure(&s.name, 13.0, 600) + 14.0).clamp(48.0, r.w);
+                let spot = ui.spot(rect(r.x, r.y + 3.0, w, r.h - 6.0), &s.name, 9.0, Act::EditSection(*id));
+                spot.alt = Act::Open(What::Menu(Menu::StartSection(*id)));
+                spot.detail = tr("Group").into();
+                spot.tip = Some(tr("Rename").into());
+            }
         }
+        paint_tile(ui, r, tile, None);
     }
     if let Some(d) = drag {
         if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
@@ -500,6 +570,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
 mod tests {
     use super::*;
     use smooth_core::config::Config;
+    use smooth_core::start::StartPins;
 
     fn state(cfg: Config) -> State {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
@@ -525,6 +596,53 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn named_groups_stand_below_each_other() {
+        let mut st = state(Config::default());
+        let mut pins = StartPins::from_bar(&(0..8).map(|i| i.to_string()).collect::<Vec<_>>());
+        let app = |i: usize| Tile::App(i.to_string());
+        st.cfg.bar.start_pins = Some(pins.clone());
+        assert_eq!(pins_height(&st, usize::MAX), HEADER + 2.0 * TILE);
+        let work = pins.add_section("Work", Some(&app(7)));
+        pins.add_section("Play", None);
+        st.cfg.bar.start_pins = Some(pins.clone());
+        let whole = pins_height(&st, usize::MAX);
+        assert_eq!(whole, HEADER + 3.0 * TILE + 2.0 * HEADING + HINT);
+        assert_eq!(pins_height(&st, 3), HEADER + 3.0 * TILE);
+
+        // As many cells as there are tiles, and every place takes a pin.
+        let lay = |before: &[Tile], now: &[Tile]| {
+            let (mut out, mut a) = (Out::default(), rect(0.0, HEADER, 600.0, 9999.0));
+            place(&mut out, &mut a, &counts(before), &counts(now), 6);
+            assert_eq!(out.pin_cells.len(), now.len());
+            (out, a.y)
+        };
+        let tiles = pins.tiles(None).unwrap();
+        let (out, end) = lay(&tiles, &tiles);
+        assert_eq!(end, whole);
+        let to = |out: &Out, x: f32, y: f32| out.pin_edges.iter().find(|e| e.1.contains(x, y)).map(|e| e.0);
+        let heading = out.pin_cells[7];
+        assert_eq!((heading.w, heading.h), (600.0, HEADING));
+        assert_eq!((to(&out, 5.0, heading.y + 2.0), to(&out, 5.0, heading.bottom() - 2.0)), (Some(7), Some(8)), "above it the end of one, below it the start of the next");
+        assert_eq!((to(&out, 550.0, HEADER + TILE + 5.0), to(&out, 550.0, heading.bottom() + 5.0)), (Some(7), Some(9)), "after the last one of a section");
+        assert_eq!((to(&out, 50.0, whole - 5.0), to(&out, 50.0, HEADER + 5.0)), (Some(10), None));
+
+        // A held pin leaves its row behind, so nothing below moves up under the pointer.
+        let mut d = Drag::new(&pins, None, &app(7)).unwrap();
+        d.aim(Some(smooth_core::start::Zone::Between(10)), false);
+        let (out, end) = lay(&d.tiles, &d.shown());
+        assert_eq!((out.pin_cells[7], end), (heading, whole + TILE - HINT));
+        assert!(end <= whole + TILE);
+
+        // The last one without a group can be brought back.
+        for i in 0..8 {
+            pins.put(&app(i), Some(work));
+        }
+        let tiles = pins.tiles(None).unwrap();
+        let (out, _) = lay(&tiles, &tiles);
+        assert_eq!((out.pin_cells[0].y, to(&out, 50.0, 10.0)), (HEADER, Some(0)));
+    }
+
     #[test]
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());

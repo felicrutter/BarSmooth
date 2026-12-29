@@ -265,6 +265,39 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Start
         }
+        "start-groups" | "start-group-rename" | "start-group-drag" | "start-group-full" | "menu-group" | "menu-group-app" | "menu-group-move" | "menu-group-new" => {
+            use smooth_core::start::{Drag, Tile, Zone};
+            let mut pins = st.start_pins();
+            let app = |i: usize| Tile::App(st.taskbar_pins[i].clone());
+            let work = pins.add_section("Work", Some(&app(1)));
+            pins.put(&app(2), Some(work));
+            pins.put(&app(3), Some(work));
+            pins.group(&app(2), &app(1), tr("Apps"));
+            if name == "start-group-full" {
+                (4..8).for_each(|i| pins.set_pin(&st.apps[i].id, true));
+            }
+            let last = pins.add_section(tr("New group"), None);
+            st.cfg.bar.start_pins = Some(pins);
+            match name {
+                "menu-group" => return Some(vec![What::Menu(Menu::StartSection(work))]),
+                "menu-group-app" => return Some(vec![What::Menu(Menu::StartApp(st.taskbar_pins[3].clone()))]),
+                "menu-group-move" => return Some(vec![What::Menu(Menu::StartMove(app(3)))]),
+                "menu-group-new" => return Some(vec![What::Menu(Menu::StartSpace)]),
+                "start-group-rename" => {
+                    let mut field = TextBox::new(tr("New group"));
+                    field.select_all();
+                    (st.field, st.naming) = (Some(Field::SectionName), Some((last, false)));
+                    st.drafts.insert(Field::SectionName, field);
+                }
+                "start-group-drag" => {
+                    let mut d = Drag::new(&st.start_pins(), None, &app(0))?;
+                    d.aim(Some(Zone::Between(d.tiles.len())), false);
+                    st.pin_drag = Some(d);
+                }
+                _ => {}
+            }
+            What::Start
+        }
         "start-new-folder" | "start-insert" => {
             use smooth_core::start::{Drag, Tile, Zone};
             let mut d = Drag::new(&st.start_pins(), None, &Tile::App(st.taskbar_pins[3].clone()))?;

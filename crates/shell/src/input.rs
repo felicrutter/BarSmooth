@@ -731,6 +731,9 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if button == Button::Right && self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start) && crate::views::start::pinned(&self.st) {
+                self.set_field(self.home_field());
+                self.open_menu(What::Menu(Menu::StartSpace), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
@@ -743,6 +746,9 @@ impl App {
         let place = place.unwrap();
         if self.st.field == Some(Field::FolderName) && !matches!(spot.act, Act::Field(Field::FolderName)) {
             self.set_field(None);
+        }
+        if self.st.field == Some(Field::SectionName) && !matches!(spot.act, Act::Field(_)) {
+            self.set_field(self.home_field());
         }
         // A tray right-click hands focus over on release, after the click is confirmed.
         if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
@@ -1286,7 +1292,7 @@ impl App {
     // Text.
 
     /// The field that has the caret when nothing else does.
-    fn home_field(&self) -> Option<Field> {
+    pub fn home_field(&self) -> Option<Field> {
         match &self.facing()?.what {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
@@ -1482,6 +1488,10 @@ impl App {
                 }
                 return self.show_folder(None);
             }
+            VK_ESCAPE if self.st.field == Some(Field::SectionName) => {
+                self.st.drafts.remove(&Field::SectionName);
+                return self.set_field(self.home_field());
+            }
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
@@ -1561,21 +1571,26 @@ impl App {
             k
         }
     }
-    /// Ctrl and an arrow move the pin that has the focus.
+    /// Ctrl and an arrow move the pin that has the focus, or a named group with all that is in it.
     fn move_tile(&mut self, k: VIRTUAL_KEY) -> bool {
         let k = self.ahead(k);
         let Some((w, slot, p)) = self.focus else { return false };
-        let Some(Act::StartTile(tile)) = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone()) else { return false };
-        let folder = self.st.start_folder;
-        let row = crate::views::start::cols(&self.st, folder.is_some()) as isize;
-        let by = match k {
-            VK_LEFT => -1,
-            VK_RIGHT => 1,
-            VK_UP => -row,
-            _ => row,
+        let tile = match self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone()) {
+            Some(Act::StartTile(tile)) => tile,
+            Some(Act::EditSection(id)) => Tile::Section(id),
+            _ => return false,
         };
+        let folder = self.st.start_folder;
+        let row = crate::views::start::cols(&self.st, folder.is_some());
         self.arrange(|p| {
-            p.shift(folder, &tile, by);
+            match (&tile, k) {
+                (Tile::Section(id), VK_UP) => p.move_section(*id, -1),
+                (Tile::Section(id), VK_DOWN) => p.move_section(*id, 1),
+                (Tile::Section(_), _) => false,
+                (_, VK_LEFT) => p.shift(folder, &tile, -1),
+                (_, VK_RIGHT) => p.shift(folder, &tile, 1),
+                _ => p.shift_row(folder, &tile, k == VK_DOWN, row),
+            };
         });
         // The pins come first in the list, so the focus goes with it.
         let at = self.st.start_pins().tiles(folder).and_then(|t| t.iter().position(|t| *t == tile));
