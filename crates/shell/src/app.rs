@@ -442,7 +442,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
-        st.user = util::user_name();
+        jobs::user(&link);
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
         st.stash = store::load_with(&file(STASH), vault::unseal);
@@ -1821,6 +1821,10 @@ impl App {
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
+            }
+            Msg::User(name) => {
+                st.user = name;
+                self.dirty = topic::ALL;
             }
             Msg::Recent(v) => {
                 st.recent = v;

@@ -605,6 +605,7 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// The full name of the user. In a company Windows may ask a server for it, and without a network it waits long for the answer.
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
