@@ -341,6 +341,8 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
+- At rest the pill shows what `pill.at_rest` says. The smallest that can still be clicked is a dot, which opens Home and is named in a tooltip. The
+  greeting on Home goes by itself (`home.greeting`), and the date moves up into its place.
 - A pill that comes out alone takes the middle of the screen itself, or the end of the bar it is at, and slides to its place in the row if the
   rest of the bar follows.
 - Told to show nothing at rest, the pill is not in the row at all (`State::pill_away`). It comes over the edge like one that comes out alone,

@@ -129,6 +129,16 @@ fn no_words(ui: &mut Ui, list: Rect) {
     ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
 }
 
+/// What Home begins with, and what is written smaller below.
+fn headline(st: &State) -> (String, String) {
+    let date = capital(&st.long_date(st.today()));
+    let second = st.second(st.today()).map(|d| d.full.clone());
+    if st.cfg.home.greeting {
+        (greeting(st), [Some(date), second].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+    } else {
+        (date, second.unwrap_or_default())
+    }
+}
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let parts = parts(st, ui.ctx);
@@ -148,12 +158,11 @@ pub fn draw(ui: &mut Ui) {
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
-    ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    let mut date = capital(&st.long_date(st.today()));
-    if let Some(d) = st.second(st.today()) {
-        date += &format!(" · {}", d.full);
-    }
-    ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    let (first, below) = headline(st);
+    // A long date is written smaller before it is cut short.
+    let size = [19.0, 17.0, 15.0].into_iter().find(|s| st.cfg.home.greeting || ui.p.measure(&first, *s, 600) <= head.w).unwrap_or(15.0);
+    ui.text(&first, if below.is_empty() { head } else { rect(head.x, head.y + 2.0, head.w, 26.0) }, size, 600, c.text);
+    ui.text(&below, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if parts.media {
         media(ui, a.cut_top(116.0));
@@ -724,6 +733,14 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn home_begins_with_the_greeting_or_the_date() {
+        let mut st = state();
+        let date = capital(&st.long_date(st.today()));
+        assert_eq!(headline(&st), (greeting(&st), date.clone()));
+        st.cfg.home.greeting = false;
+        assert_eq!(headline(&st), (date, String::new()));
+    }
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
         let easel = Easel::new();

@@ -945,6 +945,8 @@ impl QuickCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    /// Otherwise the date is in its place.
+    pub greeting: bool,
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
     pub new_songs: bool,
@@ -1227,6 +1229,7 @@ impl Default for PillCfg {
 impl Default for Home {
     fn default() -> Self {
         Self {
+            greeting: true,
             media: true,
             new_songs: false,
             timer: true,
