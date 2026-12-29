@@ -67,8 +67,8 @@ pub enum Grab {
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
-    /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
-    Sheet((f32, f32), (f32, f32)),
+    /// The settings, taken where there is nothing to click: at which part of their width and height.
+    Sheet((f32, f32)),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -291,11 +291,31 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
-            }
+            Grab::Sheet(grip) => self.carry_settings(*grip),
         }
+    }
+
+    /// The settings follow the pointer. They are always whole on one screen: the one it is on.
+    fn carry_settings(&mut self, grip: (f32, f32)) {
+        let (sx, sy) = self.last;
+        let Some(was) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
+        let on = self.screens.iter().position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy)).unwrap_or(was);
+        if on != was {
+            self.show_focus(None);
+            let Some((what, scrolled)) = self.screens[was].give_settings(&self.st) else { return };
+            // Should it fail, the next refresh makes them anew.
+            let _ = self.screens[on].take_settings(&self.st, self.motion, &what, scrolled);
+            let monitor = self.screens[on].m.id;
+            self.shown.settings = Some(Panel { what, monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
+            self.st.monitor = monitor;
+            // A bar that is away has to make room for them.
+            self.dirty |= topic::VIEW;
+            self.leave_to_game();
+        }
+        let s = &mut self.screens[on];
+        let Some(size) = s.surface(Slot::Settings).map(|f| (f.rect.w, f.rect.h)) else { return };
+        let by = crate::layout::hanging(s.ctx, size, s.desktop_point(sx, sy), grip);
+        self.st.settings_at = s.move_settings(&self.st, self.motion, by);
     }
 
     /// The tray icon on the pointer follows it, and the others make room where it would go.
@@ -689,20 +709,23 @@ impl App {
             }
             return;
         };
+        // Next to a panel the settings are outside too.
+        if slot == Slot::Settings {
+            self.close_beside();
+        }
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
             win::capture(Some(h));
             self.grab = Grab::Scroll(slot, d);
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
-                self.resume_tray_input(h);
+            if slot == Slot::Settings {
                 self.set_field(None);
-                if wins::foreground() != h {
-                    self.keep_open(h);
+                self.settings_to_front();
+                if let (Button::Left, Some(r)) = (button, self.screens[n].surface(slot).map(|s| s.rect)) {
+                    win::capture(Some(h));
+                    self.grab = Grab::Sheet(((x - r.x) / r.w, (y - r.y) / r.h));
                 }
-                win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
@@ -730,7 +753,9 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Settings {
+            self.settings_to_front();
+        } else if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -864,6 +889,8 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            // The keyboard comes along to another screen.
+            Grab::Sheet(..) if self.settings_keys => self.settings_to_front(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -1260,7 +1287,7 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
-        match self.panel()? {
+        match &self.facing()?.what {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
@@ -1439,7 +1466,7 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.facing().is_none() && self.shown.menu.is_none() {
             return;
         }
         let menu = self.shown.menu.is_some();
@@ -1468,6 +1495,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if self.settings_face() => self.close_settings(true),
                     _ => self.close(true),
                 }
                 return;
@@ -1582,14 +1610,17 @@ impl App {
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
-        let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
+        let monitor = self.facing().map_or(self.st.monitor, |p| p.monitor);
         let r = self.screens.iter().find(|s| s.m.id == monitor).map(|s| s.anchor(&self.st)).unwrap_or_default();
-        At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
+        At { monitor, slot: if self.settings_face() { Slot::Settings } else { Slot::Pop }, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let p = self.shown.menu.as_ref().or(self.facing())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        if self.shown.menu.is_none() && self.settings_face() {
+            return Some((n, Slot::Settings));
+        }
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
