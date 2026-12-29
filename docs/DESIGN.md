@@ -214,6 +214,10 @@ Windows refuses while a file is open, and the pill passes that on.
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
 
+With `pill.small` the cover stands for the song: the pill is as round as it gets, the title is in its tooltip, and how far the song is runs around the
+cover. Pointing at it brings one key, for pause. For that the pill grows, by less on each side than it was wide, so it stays under the pointer, and the
+cover still opens Home or the player. It has no room for the words of the song. An upright bar has this form anyway, and says all when it lies down.
+
 The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.

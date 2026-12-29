@@ -896,6 +896,8 @@ pub struct PillCfg {
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
+    /// Only the cover of the song, and its title when it is pointed at.
+    pub small: bool,
     /// Keys for the music while it is pointed at.
     pub keys: bool,
     /// A line that shows how far the song is.
@@ -1219,7 +1221,7 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], small: false, keys: true, progress: false, player: false, lyrics: false }
     }
 }
 impl Default for Home {

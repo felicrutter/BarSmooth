@@ -151,6 +151,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
+            Island::Pill if st.pill(ctx.monitor) == Pill::Media && small(st) => st.track.as_ref().map(named),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
@@ -1196,11 +1197,18 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     }
 }
 
+/// Whether the cover stands for the song. An upright bar has that form anyway, and says all when it is pointed at.
+fn small(st: &State) -> bool {
+    st.cfg.pill.small && !st.cfg.bar.edge.upright()
+}
+fn named(t: &smooth_platform::media::Track) -> String {
+    [t.title.as_str(), &t.artist].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" – ")
+}
 /// How wide the words of a song may be. One width for all of them, or the neighbours would move with every line.
 const LYRIC: f32 = 300.0;
 /// Whether the pill shows the words of the song.
 pub fn singing(st: &State) -> bool {
-    st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
+    !small(st) && st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
@@ -1281,27 +1289,45 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            if st.cfg.pill.progress && t.duration > 0.0 {
+            let (small, far) = (small(st), (st.cfg.pill.progress && t.duration > 0.0).then(|| (t.now() / t.duration) as f32));
+            if let Some(far) = far.filter(|_| !small) {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
                     let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
                     ui.p.fill(line, 1.0, c.track);
-                    ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
+                    ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * far).max(2.0), line.h), line), 1.0, music_color(st));
                 });
             }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
+                if let Some(far) = far.filter(|_| small) {
+                    // The pill is too short for a line.
+                    ui.p.ring(r.cx(), r.cy(), 20.5, 2.0, far, music_color(st), c.track);
+                }
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
+            let keys = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys);
+            let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+            if small {
+                if keys.is_some() {
+                    // Only this one, and the pointer is still over the pill once it has grown on both sides.
+                    f.gap(6.0);
+                    f.add(KEY, |ui, r| {
+                        ui.icon_button(r.center(30.0, 30.0), play.0, play.1, Act::Media(Cmd::Toggle));
+                    });
+                }
+                f.gap(8.0);
+                return;
+            }
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
+            let Some(keys) = keys else {
                 if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
@@ -1324,7 +1350,6 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
                 step
             };
-            let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
             let mut all = [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)];
             if st.rtl {
                 // A song runs from left to right in every language.
@@ -1860,6 +1885,44 @@ mod tests {
             st.cfg.bar.edge = Edge::Bottom;
             assert_eq!(told, size(&st, &sh, ctx, Island::Pill));
         }
+    }
+
+    #[test]
+    fn a_small_song_is_its_cover_and_a_key() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0.0, text: "La".into() }].into());
+        assert!(singing(&st));
+        let full = pill_width(&st, &sh, ctx);
+        st.cfg.pill.small = true;
+        assert!(!singing(&st), "there is no room for words");
+        assert_eq!(pill_width(&st, &sh, ctx), PILL_H, "as round as it gets");
+        // Growing evenly on both sides it stays under a pointer that was anywhere on it.
+        st.keys = Some(Keys { monitor: 0, width: PILL_H, hold: false });
+        let keys = pill_width(&st, &sh, ctx);
+        assert!(keys >= PILL_H + KEY && keys < full);
+        // Neither the next song nor how far it is changes that. Without the key the cover is all.
+        st.track.as_mut().unwrap().title = "A much longer title than the one before".into();
+        st.cfg.pill.progress = true;
+        assert_eq!(pill_width(&st, &sh, ctx), keys);
+        st.cfg.pill.keys = false;
+        assert_eq!(pill_width(&st, &sh, ctx), PILL_H);
+        // An upright bar tells the whole song when it is pointed at.
+        (st.cfg.bar.edge, st.cfg.pill.keys) = (Edge::Left, true);
+        assert!(singing(&st));
+        st.lyrics = None;
+        let lies = |st: &State| pill_width(st, &sh, ctx);
+        let small = lies(&st);
+        st.cfg.pill.small = false;
+        assert_eq!(small, lies(&st));
+        let mut t = st.track.clone().unwrap();
+        (t.title, t.artist) = ("Lights".into(), "Quiet".into());
+        assert_eq!(named(&t), "Lights – Quiet");
+        t.artist.clear();
+        assert_eq!(named(&t), "Lights");
     }
 
     #[test]
