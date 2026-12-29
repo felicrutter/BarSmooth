@@ -267,6 +267,10 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
     if crate::util::run(&program, &args, false) {
         return Ok(true);
     }
+    // The desktop would have been asked, and there is no error that would say more.
+    if crate::wins::raised() {
+        return Err(String::new());
+    }
     let e = Error::from_thread();
     if e.code() == ERROR_CANCELLED.to_hresult() {
         Ok(false)
@@ -486,6 +490,11 @@ fn invoke(path: &str, part: &str) -> Result<()> {
 }
 /// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
 pub fn draw_on(path: &str) -> bool {
+    // The Snipping Tool would get the rights of an administrator from us, and the desktop cannot hand it a file. It can
+    // with Paint; not every Windows has something else that edits pictures.
+    if crate::wins::raised() {
+        return open_files("Microsoft.Paint_8wekyb3d8bbwe!App", "", &[path.into()]);
+    }
     unsafe {
         let snip = || -> Result<u32> {
             let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
@@ -563,6 +572,10 @@ pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
+    // Not every Windows lists it, and the desktop, which opens it then, does not say so.
+    if id == EXPLORER && !admin && crate::wins::raised() {
+        return crate::util::open(&crate::util::explorer());
+    }
     let direct = id.contains(":\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
@@ -587,6 +600,10 @@ pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
         return crate::util::run(id, &args(""), false);
     }
     if id.contains('!') {
+        // Asked for by us, even an app from the Store gets our rights. The desktop can only pass the files as arguments.
+        if crate::wins::raised() {
+            return crate::util::run(&format!("shell:AppsFolder\\{id}"), &args(""), false);
+        }
         // It says yes to the usual way, but may open without the picture.
         if id.starts_with("Microsoft.ScreenSketch_") && files.iter().all(|f| open_with(f, "screensketch")) {
             return true;

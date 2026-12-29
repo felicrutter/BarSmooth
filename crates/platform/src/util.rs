@@ -1,5 +1,6 @@
 //! Small helpers shared by the other modules.
 use smooth_core::color::{rgb, Contrast};
+use smooth_core::rights::{way, Way};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -420,8 +422,23 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
+/// Without `admin` it never gets the rights of an administrator from us. `false` too if there was no other way.
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    match way(admin, crate::wins::raised(), desktop) {
+        Way::Ours => start(target, args, admin),
+        Way::Desktop(d) => d.start(target, args).is_ok(),
+        Way::Nobody => false,
+    }
+}
+/// Explorer as the desktop, when there is none that could be asked.
+pub fn start_explorer() -> bool {
+    start(&explorer(), "", false)
+}
+fn folder(target: &str) -> String {
+    Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+fn start(target: &str, args: &str, admin: bool) -> bool {
+    let dir = folder(target);
     unsafe {
         // Asked without a window of ours in front, Windows takes it for something in the background, and its question
         // waits minimized on the taskbar that is out of sight.
@@ -430,9 +447,45 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
-/// Open a file with the program that changes such files.
+/// The desktop of Explorer, and the process it is in.
+struct Desktop(IShellDispatch2, u32);
+/// The desktop opens things with its own rights. Also returns whether those are the ones of an administrator.
+fn desktop() -> Option<(Desktop, bool)> {
+    unsafe {
+        // One that hangs would never answer.
+        let shell = GetShellWindow();
+        if shell.is_invalid() || IsHungAppWindow(shell).as_bool() {
+            return None;
+        }
+        let find = || -> Result<Desktop> {
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let mut window = 0;
+            let desktop = windows.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut window, SWFO_NEEDDISPATCH)?;
+            let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+            let view: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+            Ok(Desktop(view.cast::<IShellFolderViewDual>()?.Application()?.cast()?, crate::wins::pid(hwnd(window as isize))))
+        };
+        let d = find().ok()?;
+        let high = crate::wins::elevated(d.1);
+        Some((d, high))
+    }
+}
+impl Desktop {
+    /// It does not say whether it worked, but shows what is wrong itself. Whatever comes back, asking again ourselves could
+    /// start it twice, and with our rights.
+    fn start(&self, target: &str, args: &str) -> Result<()> {
+        unsafe {
+            // Or the window would open behind the others.
+            let _ = AllowSetForegroundWindow(self.1);
+            // Each goes by itself, so no part of one can be taken for another.
+            let [args, dir, verb] = [args, &folder(target), "open"].map(|s| VARIANT::from(BSTR::from(s)));
+            self.0.ShellExecute(&BSTR::from(target), &args, &dir, &verb, &VARIANT::from(SW_SHOWNORMAL.0))
+        }
+    }
+}
+/// Open a file with the program that changes such files. It would get our rights, so not when those are too high.
 pub fn edit(path: &str) -> bool {
-    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+    !crate::wins::raised() && unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
 /// and that may still be in the folder for downloads.
@@ -458,8 +511,8 @@ fn by_explorer(command: &str) -> bool {
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
 /// Show a file selected in its folder.
-pub fn reveal(path: &str) {
-    run(&explorer(), &format!("/select,\"{path}\""), false);
+pub fn reveal(path: &str) -> bool {
+    run(&explorer(), &format!("/select,\"{path}\""), false)
 }
 
 /// Windows asks before it does this, and says so when it did not work. Blocks, as `recycle` does.
@@ -739,6 +792,29 @@ mod tests {
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
         assert!(![r"D:\", "D:", r"\\server\share", r"\\server\share\", "a.txt", r"\a.txt", r"D:\a\..", ""].iter().any(|f| super::can_go(f)));
+    }
+    #[test]
+    #[ignore = "opens a window for a moment, and needs Explorer"]
+    fn the_desktop_starts_what_it_is_asked_to() {
+        let _ = unsafe { super::CoInitializeEx(None, super::COINIT_MULTITHREADED) };
+        let dir = std::env::temp_dir().join(format!("smooth desktop {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // It ends in what would be a second command and a second argument if anybody read it again.
+        let script = dir.join("a script.cmd");
+        std::fs::write(&script, "@cd /d \"%~dp0\"\r\n@echo %1> began.txt\r\n@ren began.txt done.txt\r\n").unwrap();
+        let (desktop, high) = super::desktop().unwrap();
+        assert!(!high);
+        desktop.start(&script.to_string_lossy(), "\"two words & more\"").unwrap();
+        let done = dir.join("done.txt");
+        for _ in 0..100 {
+            if done.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let said = std::fs::read_to_string(&done).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said.trim(), "\"two words & more\"");
     }
     #[test]
     fn a_file_that_is_too_long_is_not_read() {

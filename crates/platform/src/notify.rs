@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
-use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_DISABLE_AAA, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::UI::Notifications::Management::*;
@@ -169,7 +169,9 @@ fn by_name(class: &GUID) -> bool {
 }
 fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
     unsafe {
-        let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
+        // One that would have to be started would get our rights. With those of an administrator only one that runs is told.
+        let how = if crate::wins::raised() { CLSCTX_LOCAL_SERVER | CLSCTX_DISABLE_AAA } else { CLSCTX_LOCAL_SERVER };
+        let who: INotificationActivationCallback = CoCreateInstance(class, None, how)?;
         // It may come to the front.
         let _ = CoAllowSetForegroundWindow(&who, None);
         who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
