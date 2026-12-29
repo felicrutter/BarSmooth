@@ -3758,7 +3758,7 @@ pub fn start(run: Run) -> Result<()> {
 
 /// The windows that can cover something. `behind`: those the desktop was raised over.
 fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
-    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
+    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::unseen(w.hwnd) && !wins::elsewhere(w.hwnd))
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
