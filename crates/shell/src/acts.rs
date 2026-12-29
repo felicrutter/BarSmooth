@@ -123,6 +123,10 @@ impl App {
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
+        // What comes now would open behind the settings.
+        if matches!(a, Act::ChooseIcon(_) | Act::ChooseTool(_) | Act::KeepSettings | Act::LoadSettings) || at.slot == Slot::Settings && matches!(a, Act::Url(_)) {
+            self.close_settings(false);
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -131,10 +135,7 @@ impl App {
                 if let Slot::Bar(i) = at.slot {
                     if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
                         let was = self.screen(at.monitor).and_then(|s| s.island(i));
-                        // The keyboard goes back to the same window, only later.
-                        let before = self.before;
-                        self.close(false);
-                        self.before = before;
+                        self.close_beside();
                         if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
                             point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
                         }
@@ -144,6 +145,16 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            // The same button once more closes them. A search result does not: whoever looks for them wants to see them.
+            Act::Open(What::Settings(p)) if at.slot != Slot::Settings => {
+                if self.shown.puts_away(self.settings_asked, p) {
+                    self.close_beside();
+                    self.close_settings(true);
+                } else {
+                    self.open(What::Settings(p), Some(at.monitor), None);
+                    self.settings_asked = Some(p);
+                }
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -160,6 +171,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.slot == Slot::Settings => self.close_settings(true),
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),

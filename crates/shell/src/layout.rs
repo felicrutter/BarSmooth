@@ -249,6 +249,12 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
+/// How far from the middle something is that hangs on the pointer. `grip`: where it is held, as a part of its size, so that it
+/// stays under the pointer on a screen with another scale or less room.
+pub fn hanging(ctx: Ctx, s: (f32, f32), at: (f32, f32), grip: (f32, f32)) -> (f32, f32) {
+    let m = middle(ctx, s);
+    (at.0 - grip.0 * s.0 - m.x, at.1 - grip.1 * s.1 - m.y)
+}
 
 #[cfg(test)]
 mod tests {
@@ -576,6 +582,24 @@ mod tests {
         let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
         assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
         assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+    }
+    #[test]
+    fn settings_stay_on_the_pointer_from_screen_to_screen() {
+        let grip = (0.25, 0.1);
+        // The same monitor at 100 % and at 200 %, and one where they are narrower.
+        for (w, h, s) in [(1920.0, 1080.0, (880.0, 620.0)), (960.0, 540.0, (880.0, 450.0)), (800.0, 1280.0, (776.0, 620.0))] {
+            let (ctx, _) = screen(w, h);
+            // High enough that the lower edge of the screen does not hold them up.
+            let at = (w / 2.0 - 150.0, h / 2.0 - 200.0);
+            let r = aside(ctx, s, hanging(ctx, s, at, grip)).0;
+            assert!(on_screen(ctx, r));
+            let far = (at.0 - r.x - grip.0 * s.0).abs();
+            assert!(far < 1.0 || r.x == MARGIN || r.right() == w - MARGIN, "{w}x{h}: {far}");
+            assert!((at.1 - r.y - grip.1 * s.1).abs() < 1.0);
+        }
+        let (ctx, _) = screen(1366.0, 768.0);
+        let m = middle(ctx, (880.0, 620.0));
+        assert_eq!(hanging(ctx, (880.0, 620.0), (m.x + 220.0, m.y + 62.0), grip), (0.0, 0.0), "taking them does not move them");
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

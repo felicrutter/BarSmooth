@@ -214,6 +214,20 @@ The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then l
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
+## The settings
+
+At most one panel is open at a time, and it closes when something else is clicked. The settings are not one of them (`Shown::settings`): they
+stay while panels, Start and menus come and go, until their close button, Esc while they have the keyboard, or whatever opened them once more.
+Only a file dialog, a link in them, a video or a game over the whole screen puts them away, as they would lie on top of it.
+
+They lie above the islands at rest and below every panel, so they are among the carriers of the bar and go back on top of those when a panel
+has closed (`Overlay::layers` is the same order for clicks and screen readers). A panel borrows the keyboard and gives it back to them. They
+hand it to the window that had it before (`App::settings_keys`).
+
+Dragged to another screen they change over to its windows, with their page and how far it was scrolled, as soon as the pointer is there. They are
+never on two screens at once, because each has a scale of its own. The pointer holds them at the same part of their size (`layout::hanging`). Only a
+screen with a bar has windows of ours, so they cannot go to one without.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,

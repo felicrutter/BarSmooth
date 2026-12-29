@@ -330,6 +330,10 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// The settings have the keyboard, or get it back from a panel.
+    pub settings_keys: bool,
+    /// The page of the settings that was asked for last from outside. Asking for it again closes them.
+    pub settings_asked: Option<Page>,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -522,6 +526,8 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            settings_keys: false,
+            settings_asked: None,
             passing: None,
             active: false,
             tray_menu: None,
@@ -990,7 +996,7 @@ impl App {
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
-                    if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
+                    if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && !self.settings_keys && wins::exists(p.before) {
                         wins::activate(p.before);
                     }
                 }
@@ -1106,8 +1112,10 @@ impl App {
                 }
             }
             Tick::Limits => {
+                let set_up = self.shown.settings.as_ref().is_some_and(|p| p.what == What::Settings(Page::Ai));
                 let by = match self.panel() {
-                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    Some(What::Widget(Island::Ai)) => Audience::Panel,
+                    _ if set_up => Audience::Panel,
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
@@ -1148,7 +1156,7 @@ impl App {
             Tick::Rooms => self.rooms.follow(),
             Tick::Drives => self.look_for_drives(),
             Tick::Trim => {
-                if self.shown.panel.is_none() {
+                if self.shown.panel.is_none() && self.shown.settings.is_none() {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -1195,6 +1203,12 @@ impl App {
                     return;
                 }
                 self.active = on;
+                let to_another = !on && !self.screens.iter().any(|s| s.input == wins::foreground());
+                if on && self.shown.menu.is_none() && self.passing.is_none() {
+                    self.settings_keys |= self.settings_face() && self.shown.settings.as_ref().and_then(|p| self.screen(p.monitor)).is_some_and(|s| s.input == h);
+                } else if to_another {
+                    self.settings_keys = false;
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1212,9 +1226,12 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if self.settings_face() || matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
+                    }
+                    if to_another && self.shown.panel.is_none() {
+                        self.before = 0;
                     }
                 }
             }
@@ -2136,6 +2153,8 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.end_peek();
+        let settings = self.shown.settings.take();
+        self.settings_keys = false;
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
@@ -2161,6 +2180,8 @@ impl App {
                 taskbar::give_back(Duration::ZERO);
             }
         }
+        // Their screen may be gone, or have no bar any more.
+        self.shown.settings = settings.map(|p| Panel { monitor: if self.screen(p.monitor).is_some() { p.monitor } else { self.st.main }, ..p });
         self.wallpaper();
         self.look_around();
     }
@@ -2492,7 +2513,8 @@ impl App {
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
-        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let front =
+            if self.game && (self.panel().is_some() || self.shown.settings.is_some()) && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
@@ -2557,8 +2579,10 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
+        let begins = changed && self.game;
+        let over = |m: isize| self.covered.contains(&m) && wins::fullscreen(front) == Some(m) || begins && taken(&self.covered, m);
+        if self.shown.settings.as_ref().is_some_and(|p| over(p.monitor)) {
+            self.close_settings(false);
         }
         self.aside();
     }
@@ -2583,6 +2607,7 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let settings = self.shown.settings.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -2590,8 +2615,8 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                used: called || panel == Some(false) && !shot || panel.is_none() && !settings && menu,
+                middle: panel == Some(true) || settings || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2694,6 +2719,9 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if matches!(what, What::Settings(_)) {
+            return self.open_settings(what, monitor);
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2744,8 +2772,7 @@ impl App {
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        // Choosing the page that is there already ends a search for a setting.
-        if fresh || was || matches!(what, What::Settings(_)) {
+        if fresh || was {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -2768,6 +2795,88 @@ impl App {
                     self.switch_cursor = Some(self.pointer());
                 }
             }
+        }
+    }
+    /// They stand next to the panels: whatever led to them closes, and what opens later leaves them where they are.
+    fn open_settings(&mut self, what: What, monitor: Option<isize>) {
+        let there = self.shown.settings.as_ref().or(self.shown.panel.as_ref()).map(|p| p.monitor);
+        let open = self.shown.settings.is_some();
+        self.close_beside();
+        self.cancel(Tick::Unhover);
+        let monitor = there.filter(|_| open).or(monitor).or(there).filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.here());
+        self.shown.settings = Some(Panel { what: what.clone(), monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
+        // Before the keyboard: a hidden window cannot have it.
+        self.leave_to_game();
+        self.passing = None;
+        self.st.monitor = monitor;
+        self.show_focus(None);
+        self.set_field(None);
+        // Choosing the page that is there already ends a search for a setting.
+        self.prepare(&what);
+        self.dirty |= topic::VIEW;
+        self.settings_to_front();
+    }
+    /// Close the panel for something else of ours, so the keyboard goes back to the same window, only later.
+    pub fn close_beside(&mut self) {
+        let before = self.before;
+        self.close(false);
+        self.before = before;
+    }
+    pub fn settings_to_front(&mut self) {
+        let Some(monitor) = self.shown.settings.as_ref().map(|p| p.monitor) else { return };
+        self.settings_keys = true;
+        self.take_keyboard(monitor);
+    }
+    /// Their close button, Esc while they have the keyboard, or what opened them. Nothing else closes them, but what covers
+    /// the whole screen.
+    pub fn close_settings(&mut self, back: bool) {
+        if self.shown.settings.is_none() {
+            return;
+        }
+        if matches!(self.grab, crate::input::Grab::Sheet(..)) {
+            win::capture(None);
+            self.grab = crate::input::Grab::None;
+        }
+        // One of their menus goes with them, but what is typed into a panel next to them stays.
+        if self.settings_face() {
+            self.close_menu();
+            self.set_field(None);
+            self.show_focus(None);
+        }
+        self.shown.settings = None;
+        (self.settings_keys, self.settings_asked, self.st.only) = (false, None, None);
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Trim, 5000);
+        if self.shown.panel.is_none() || self.soft {
+            if back {
+                self.hand_back();
+            }
+            self.before = 0;
+        }
+        self.leave_to_game();
+    }
+    /// Whether what is typed is for the settings: they are open, and no panel is that would have the keyboard.
+    pub fn settings_face(&self) -> bool {
+        self.shown.settings_face(self.soft)
+    }
+    /// The panel that has the keyboard, or the settings.
+    pub fn facing(&self) -> Option<&Panel> {
+        if self.settings_face() { &self.shown.settings } else { &self.shown.panel }.as_ref()
+    }
+    fn take_keyboard(&mut self, monitor: isize) {
+        if self.run.hands_off {
+            return;
+        }
+        let Some(h) = self.screen(monitor).map(|s| s.input) else { return };
+        let front = wins::foreground();
+        if front != h {
+            if !self.screens.iter().any(|s| s.input == front) {
+                self.before = front;
+            }
+            win::focus(h);
+        } else if self.before == 0 {
+            // The click that opened it brought us forward already.
+            self.before = self.st.active;
         }
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
@@ -2883,6 +2992,8 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        // A preview that comes and goes does not end what is typed into the settings.
+        let typing = self.soft && self.settings_face();
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
@@ -2890,24 +3001,26 @@ impl App {
             What::Start => self.theirs.closed(),
             _ => {}
         }
-        self.commit_field();
-        self.set_field(None);
+        if !typing {
+            self.commit_field();
+            self.set_field(None);
+            self.show_focus(None);
+        }
         self.st.start_folder = None;
         self.forget_password();
-        self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
         self.watch(None);
-        self.show_focus(None);
         self.soft = false;
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         if back {
             self.hand_back();
+        } else if !self.settings_keys {
+            self.before = 0;
         }
-        self.before = 0;
         self.leave_to_game();
     }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
@@ -2920,15 +3033,22 @@ impl App {
     }
     /// On the screen of a game nothing of ours takes clicks, unless it was called there. The bar on another screen
     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
-    fn leave_to_game(&self) {
+    pub fn leave_to_game(&self) {
         for s in &self.screens {
-            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
+            let called = self.facing().is_some_and(|p| p.monitor == s.m.id) && (!self.soft || self.settings_face());
             s.vanish(self.game && !called && taken(&self.covered, s.m.id));
         }
     }
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
+        if let Some(h) = self.shown.settings.as_ref().filter(|_| self.settings_keys).and_then(|p| self.screen(p.monitor)).map(|s| s.input) {
+            // It was with the settings, and their turn to give it back comes later.
+            if mine != h && self.screens.iter().any(|s| s.input == mine) {
+                win::focus(h);
+            }
+            return;
+        }
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
@@ -2983,20 +3103,7 @@ impl App {
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
-        if !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
-                    win::focus(h);
-                } else if self.before == 0 {
-                    // The click that opened it brought us forward already.
-                    self.before = self.st.active;
-                }
-            }
-        }
+        self.take_keyboard(monitor);
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
@@ -3544,9 +3651,12 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
-            let open = self.shown.panel.clone();
+            let (open, keys) = (self.shown.panel.clone(), self.settings_keys);
             self.start_over();
             // Stay in the settings while trying things out.
+            if keys {
+                self.settings_to_front();
+            }
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
