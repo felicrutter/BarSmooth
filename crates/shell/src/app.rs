@@ -787,9 +787,10 @@ impl App {
     }
 
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
-    /// another screen.
+    /// another screen. Meters that share an island are all seen with it.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        let shown = |s: &Overlay, i| self.st.sharing(i, s.m.id).into_iter().any(&which);
+        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| shown(s, b.0)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -935,12 +936,12 @@ impl App {
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
-                let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-                    Some(What::Widget(i)) => Some(*i),
-                    _ => None,
+                let open = match &self.shown.panel {
+                    Some(Panel { what: What::Widget(i), monitor, .. }) => self.st.sharing(*i, *monitor),
+                    _ => vec![],
                 };
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
-                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
+                let (disks, card) = (open.contains(&Island::Disk), open.contains(&Island::Gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -948,13 +949,16 @@ impl App {
                     gpu: card || gpu,
                     card: self.st.cfg.bar.card.clone(),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
-                    top: match widget {
-                        Some(Island::Memory) => Some(stats::By::Memory),
-                        Some(Island::Cpu) => Some(stats::By::Cpu),
-                        Some(Island::Gpu) => Some(stats::By::Gpu),
-                        _ => None,
-                    }
-                    .map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
+                    top: open
+                        .iter()
+                        .filter_map(|i| match i {
+                            Island::Memory => Some(stats::By::Memory),
+                            Island::Cpu => Some(stats::By::Cpu),
+                            Island::Gpu => Some(stats::By::Gpu),
+                            _ => None,
+                        })
+                        .collect(),
+                    windows: if open.is_empty() { Default::default() } else { self.st.wins.iter().map(|w| w.pid).collect() },
                 };
                 let _ = self.to.stats.send(Some(ask));
             }
@@ -1744,8 +1748,8 @@ impl App {
                     st.traffic.pop_front();
                 }
                 st.stats = s;
-                if let Some(t) = top {
-                    st.top = t;
+                if !top.is_empty() {
+                    st.top = top;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
                 self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {

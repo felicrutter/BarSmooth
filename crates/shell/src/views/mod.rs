@@ -56,7 +56,7 @@ pub mod topic {
 }
 
 /// What a surface is called, for those who cannot see it.
-pub fn title(st: &State, w: &What) -> String {
+pub fn title(st: &State, w: &What, monitor: isize) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
@@ -83,6 +83,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
+        What::Island(i) | What::Widget(i) if st.sharing(*i, monitor).len() > 1 => tr("Meters").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }

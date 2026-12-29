@@ -15,6 +15,9 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// A meter next to others, and the room between two of them.
+const COLUMN: f32 = 304.0;
+const BETWEEN: (f32, f32) = (24.0, 20.0);
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -37,11 +40,15 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
+        What::Widget(i) if st.sharing(*i, ctx.monitor).len() > 1 => {
+            let (all, h) = columns(st, ctx, *i);
+            let n = all.iter().map(|m| m.1).max().unwrap_or(0) as f32;
+            (PAD * 2.0 + COLUMN + n * (COLUMN + BETWEEN.0), (PAD + ABOVE + h).min(max))
+        }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Memory | Island::Cpu | Island::Network => (340.0, PAD * 2.0 + tall(st, *i)),
+            Island::Gpu => (340.0, (PAD * 2.0 + tall(st, *i)).min(max)),
+            Island::Disk => (330.0, PAD * 2.0 + tall(st, *i)),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -55,6 +62,35 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         },
         _ => (300.0, 200.0),
     }
+}
+
+/// How much room what a panel says about a meter needs.
+fn tall(st: &State, i: Island) -> f32 {
+    match i {
+        Island::Gpu => 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0,
+        Island::Network => 30.0 + 150.0 + 66.0,
+        Island::Disk => 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0,
+        _ => 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0,
+    }
+}
+/// The heading above the meters that share a panel.
+const ABOVE: f32 = 34.0;
+/// The meters of a panel with their columns and how far down they are there, and how tall it all is. Each goes where there is
+/// room first. More than three columns would push everything else off the bar.
+fn columns(st: &State, ctx: Ctx, i: Island) -> (Vec<(Island, usize, f32)>, f32) {
+    let all = st.sharing(i, ctx.monitor);
+    let beside = if st.cfg.bar.edge.upright() { crate::layout::strip(st) } else { 0.0 };
+    let room = ctx.w - beside - 2.0 * st.cfg.bar.distance.max(12.0) - 2.0 * PAD;
+    let n = (((room + BETWEEN.0) / (COLUMN + BETWEEN.0)) as usize).clamp(1, 3).min(all.len());
+    let mut ends = vec![0.0f32; n];
+    let places = all.into_iter().map(|i| {
+        let k = (1..n).fold(0, |a, b| if ends[b] < ends[a] { b } else { a });
+        let y = ends[k];
+        ends[k] += tall(st, i) + BETWEEN.1;
+        (i, k, y)
+    });
+    let places = places.collect();
+    (places, ends.into_iter().fold(0.0, f32::max) - BETWEEN.1 + PAD)
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
@@ -74,7 +110,7 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
@@ -86,24 +122,55 @@ pub fn draw(ui: &mut Ui, w: &What) {
             return;
         }
         What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
+        What::Widget(i) if st.sharing(*i, ui.ctx.monitor).len() > 1 => {
+            meter_title(ui, &mut a, tr("Meters"), "");
+            // As wide as the panel, because a program under the pointer is lit up beyond its column.
+            let all = ui.p.area();
+            ui.out.body = Some((rect(0.0, PAD + ABOVE, all.w, all.h - PAD - ABOVE), columns(st, ui.ctx, *i).1));
+            return;
+        }
+        What::Widget(i) if i.meter() => return meter(ui, a, *i, meter_title),
         What::Widget(i) => *i,
         _ => return,
     };
     match i {
+        Island::Ai => limits(ui, a),
+        Island::Github => github(ui, a),
+        Island::ScreenTime => screen(ui, a),
+        Island::Wallpaper => {
+            title(ui, &mut a, tr("Wallpaper"), "");
+            a.cut_top(4.0);
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(10.0);
+            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Apps => {
+            let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
+            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+        }
+        _ => {}
+    }
+}
+
+/// All there is to tell about a meter. `head` draws its heading.
+fn meter(ui: &mut Ui, mut a: Rect, i: Island, head: fn(&mut Ui, &mut Rect, &str, &str)) {
+    let (st, c) = (ui.st, ui.c);
+    match i {
         Island::Memory => {
             let s = &st.stats;
-            meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
+            head(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, part(s.mem_used, s.mem_total), tr("in use"));
             top(ui, a, By::Memory);
         }
         Island::Cpu => {
             let up = if st.stats.uptime > 0 { tr("Up for {}").replace("{}", &span(st.stats.uptime)) } else { String::new() };
-            meter_title(ui, &mut a, tr("Processor"), &up);
+            head(ui, &mut a, tr("Processor"), &up);
             lately(ui, &mut a, st.stats.cpu, &st.cpu);
             top(ui, a, By::Cpu);
         }
         Island::Gpu => {
-            meter_title(ui, &mut a, tr("Graphics card"), "");
+            head(ui, &mut a, tr("Graphics card"), "");
             let Some((g, others)) = st.stats.gpus.split_first() else {
                 return ui.empty(a, g::INFO, tr("No graphics card found"), "");
             };
@@ -120,7 +187,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Network => {
             let bar = &st.cfg.bar;
             let name = if bar.adapter.is_empty() { &st.net.name } else { &st.stats.adapter };
-            meter_title(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
+            head(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
             let r = a.cut_top(138.0);
             a.cut_top(12.0);
             ui.card(r);
@@ -141,7 +208,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Disk => {
-            meter_title(ui, &mut a, tr("Disks"), "");
+            head(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
                 let r = a.cut_top(72.0).inset(0.0, 4.0);
@@ -157,21 +224,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
-        }
-        Island::Ai => limits(ui, a),
-        Island::Github => github(ui, a),
-        Island::ScreenTime => screen(ui, a),
-        Island::Wallpaper => {
-            title(ui, &mut a, tr("Wallpaper"), "");
-            a.cut_top(4.0);
-            let foot = a.cut_bottom(34.0);
-            a.cut_bottom(10.0);
-            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
-        }
-        Island::Apps => {
-            let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
-            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
         }
         _ => {}
     }
@@ -258,7 +310,8 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
     };
     ui.text(head, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for p in st.top.iter().take(TOP.min((a.h / 38.0) as usize)) {
+    let all = st.top.iter().find(|t| t.0 == by).map_or(&[][..], |t| &t.1);
+    for p in all.iter().take(TOP.min((a.h / 38.0) as usize)) {
         let mut r = a.cut_top(38.0);
         let name = st.app_name(&p.exe);
         let act = super::menu::program(p);
@@ -771,6 +824,14 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
     }
+    if let What::Widget(i) = w {
+        if st.sharing(*i, ui.ctx.monitor).len() > 1 {
+            for (i, n, y) in columns(st, ui.ctx, *i).0 {
+                meter(ui, rect(PAD + n as f32 * (COLUMN + BETWEEN.0), y, COLUMN, tall(st, i)), i, title);
+            }
+            return;
+        }
+    }
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
@@ -792,6 +853,34 @@ mod tests {
     use super::*;
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
+
+    #[test]
+    fn meters_that_share_a_panel_do_not_overlap_and_fit_the_screen() {
+        use smooth_core::config::{Edge, Meters};
+        let mut st = example();
+        st.cfg.bar.meters = Meters::Together;
+        st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Gpu, Island::Pill, Island::Disk, Island::Network, Island::Status, Island::Apps];
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            for (w, h, n) in [(2560.0, 1440.0, 3), (1366.0, 768.0, 3), (1000.0, 768.0, 2), (640.0, 480.0, 1)] {
+                let ctx = Ctx { apps: 4, monitor: 1, w, h };
+                let size = size(&st, ctx, &What::Widget(Island::Memory));
+                let (all, height) = columns(&st, ctx, Island::Memory);
+                assert_eq!((all.len(), all.iter().map(|m| m.1).max()), (5, Some(n - 1)), "{edge:?} {w}");
+                assert!(size.0 <= w && size.1 <= h, "{edge:?} {size:?} on {w}x{h}");
+                for (k, a) in all.iter().enumerate() {
+                    assert!(a.2 + tall(&st, a.0) <= height);
+                    assert!(all[k + 1..].iter().all(|b| b.1 != a.1 || b.2 >= a.2 + tall(&st, a.0)), "{all:?}");
+                }
+            }
+        }
+        // One alone has the panel it always had.
+        st.cfg.bar.order.retain(|i| !i.meter() || *i == Island::Cpu);
+        let ctx = Ctx { apps: 4, monitor: 1, w: 1920.0, h: 1080.0 };
+        let alone = size(&st, ctx, &What::Widget(Island::Cpu));
+        st.cfg.bar.meters = Meters::Full;
+        assert_eq!(alone, size(&st, ctx, &What::Widget(Island::Cpu)));
+    }
 
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {

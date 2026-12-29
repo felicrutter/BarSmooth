@@ -148,6 +148,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            // The speeds are there to read. All the rest is only a ring.
+            i if st.sharing(i, ctx.monitor).len() > 1 => Some(st.sharing(i, ctx.monitor).into_iter().filter(|k| *k != Island::Network).map(|k| named(st, k)).collect::<Vec<_>>().join(" · ")),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -196,6 +198,16 @@ pub fn offered(st: &State) -> Option<u64> {
 
 /// What an island says, in words.
 fn detail(st: &State, i: Island, monitor: isize) -> String {
+    match &st.sharing(i, monitor)[..] {
+        [_] => alone(st, i, monitor),
+        all => all.iter().map(|k| named(st, *k)).collect::<Vec<_>>().join(comma()),
+    }
+}
+/// A meter among others.
+fn named(st: &State, i: Island) -> String {
+    format!("{} {}", super::settings::island_name(i), alone(st, i, 0))
+}
+fn alone(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
@@ -250,6 +262,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        i if st.sharing(i, monitor).len() > 1 => w("Meters"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
@@ -581,7 +594,8 @@ fn desks(f: &mut Flow, st: &State) {
     f.gap(8.0);
 }
 
-/// One number with a ring around the sign, or all by itself. Then its colour has to say when it is too much.
+/// One number with a ring around the sign, or all by itself. Then its colour has to say when it is too much. Among others
+/// there is only the ring.
 fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str) {
     let c = f.c;
     if form == Meters::Number {
@@ -589,6 +603,9 @@ fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str
         return f.add(w, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
     }
     gauge(f, v, glyph);
+    if form == Meters::Together {
+        return;
+    }
     f.step(6.0);
     f.sized(says, like, 13.0, 600, c.text);
 }
@@ -743,19 +760,40 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
+    let all = st.sharing(i, ctx.monitor);
     let form = match i.meter() {
-        true if f.down => Meters::Compact,
+        true if all.len() > 1 => Meters::Together,
+        // One that has nobody to share with says its number too.
+        true if f.down || st.cfg.bar.meters == Meters::Together => Meters::Compact,
         true => st.cfg.bar.meters,
         false => Meters::Full,
     };
     // A ring is as far from the round end as from the edges.
+    let round = |i: &Island| match i {
+        Island::Network => 12.0,
+        Island::Gpu if gpu(st).1 == GpuShows::Temperature => 12.0,
+        _ => 8.0,
+    };
     let (before, after) = match form {
         _ if f.down => (8.0, 9.0),
+        Meters::Together => (if all[0] == Island::Network { 12.0 } else { 8.0 }, round(&all[all.len() - 1])),
         Meters::Full => (10.0, 14.0),
         Meters::Compact if i != Island::Network => (8.0, 11.0),
         _ => (12.0, 12.0),
     };
     f.gap(before);
+    if !i.meter() {
+        return other(f, st, ctx, i, after);
+    }
+    for (n, k) in all.into_iter().enumerate() {
+        f.gap(if n > 0 { 8.0 } else { 0.0 });
+        meter(f, st, k, form, before);
+    }
+    f.gap(after);
+}
+/// What one meter says in that form. `before`: how much room there is in front of it.
+fn meter(f: &mut Flow, st: &State, i: Island, form: Meters, before: f32) {
+    let c = f.c;
     match i {
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
@@ -826,6 +864,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
         }
+        _ => {}
+    }
+}
+/// The islands that are neither a meter nor in several parts.
+fn other(f: &mut Flow, st: &State, ctx: Ctx, i: Island, after: f32) {
+    let (c, day) = (f.c, Date::of(st.now));
+    match i {
         Island::Ai => {
             let cfg = &st.cfg.ai;
             // Small things, quiet until a limit is nearly used up. The rest is a click away.
@@ -1834,6 +1879,45 @@ mod tests {
                 assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
             }
         }
+    }
+
+    #[test]
+    fn meters_together_take_one_place() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        (st.stats.mem_total, st.stats.mem_used, st.stats.cpu) = (32 << 30, 8 << 30, 0.12);
+        st.cfg.bar.order = vec![Island::Network, Island::Pill, Island::Memory, Island::Cpu, Island::Status, Island::Apps];
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            let length = |st: &State| {
+                let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+                let all = crate::layout::islands(st, &sh, &mut ctx, None);
+                (all.iter().filter(|p| p.0.meter()).map(|p| edge.turn((p.1.w, p.1.h)).0).sum::<f32>(), all.iter().map(|p| p.0).collect::<Vec<_>>())
+            };
+            st.cfg.bar.meters = Meters::Compact;
+            let apart = length(&st).0;
+            st.cfg.bar.meters = Meters::Together;
+            let (joined, all) = length(&st);
+            assert!(joined < apart, "{edge:?} {joined} {apart}");
+            assert_eq!(all, [Island::Network, Island::Pill, Island::Status, Island::Apps]);
+        }
+        let (name, act) = whole(&st, Island::Network, 1).unwrap();
+        assert!(name == "Meters" && matches!(act, Act::Toggle(What::Widget(Island::Network))));
+        assert_eq!(detail(&st, Island::Network, 1), "Network Download 0 KB/s, Upload 0 KB/s, Memory 25%, 8 GB, Processor 12%");
+        // Whatever one of them says, the island is painted again.
+        let was = meters(&st);
+        st.stats.cpu = 0.5;
+        assert!(meters(&st).iter().zip(&was).any(|(now, was)| now.0 == super::super::topic::TRAFFIC && now != was));
+        // On its own, one looks as in the compact form.
+        st.cfg.bar.order.retain(|i| !matches!(i, Island::Network | Island::Cpu));
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut wide = |form| {
+            (st.cfg.bar.meters, st.cfg.bar.edge) = (form, Edge::Bottom);
+            size(&st, &sh, ctx, Island::Memory)
+        };
+        assert_eq!(wide(Meters::Together), wide(Meters::Compact));
+        assert_eq!(whole(&st, Island::Memory, 1).unwrap().0, "Memory");
     }
 
     #[test]
