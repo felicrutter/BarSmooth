@@ -593,6 +593,24 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     !framed || exclusive()
 }
 
+/// What is left of a window that is cut to a shape, counted from its own corner.
+fn cut(w: HWND) -> Option<RECT> {
+    let mut c = RECT::default();
+    (unsafe { GetWindowRgnBox(w, &mut c) } != RGN_ERROR).then_some(c)
+}
+/// Does a window at `r` that is cut to `cut` leave some of the screen `q` free?
+fn cut_short(cut: RECT, r: RECT, q: RECT) -> bool {
+    // Windows converts the shape for a window with another scale, and rounds.
+    const SLACK: i32 = 2;
+    let there = RECT { left: r.left + cut.left - SLACK, top: r.top + cut.top - SLACK, right: r.left + cut.right + SLACK, bottom: r.top + cut.bottom + SLACK };
+    !covers(there, q)
+}
+/// Wholly see-through, or cut down to nothing. To Windows such a window is shown like any other.
+pub fn unseen(h: isize) -> bool {
+    let w = hwnd(h);
+    crate::taskbar::alpha(w) == Some(0) || cut(w).is_some_and(|c| c.left >= c.right || c.top >= c.bottom)
+}
+
 /// Windows behind the desktop. There are none, until Win+D raises it over a game that does not let itself be minimised.
 pub fn behind_desktop() -> Vec<isize> {
     let below = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT).ok() };
@@ -625,7 +643,8 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        let full = is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running());
+        (full && !unseen(h) && !cut(w).is_some_and(|c| cut_short(c, r, i.rcMonitor))).then_some(m.0 as isize)
     }
 }
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
@@ -1110,6 +1129,35 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+    }
+    #[test]
+    fn a_window_cut_to_a_smaller_shape_does_not_cover_the_screen() {
+        let screen = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
+        let over = RECT { left: 1912, top: -8, right: 3848, bottom: 1088 };
+        let cut = |l, t, r, b| RECT { left: l, top: t, right: r, bottom: b };
+        assert!(!cut_short(cut(0, 0, 1920, 1080), screen, screen));
+        assert!(!cut_short(cut(0, 0, 1919, 1079), screen, screen), "rounded for another scale");
+        assert!(!cut_short(cut(8, 8, 1928, 1088), over, screen), "cut along the edges of the screen");
+        assert!(cut_short(cut(700, 300, 1200, 680), screen, screen));
+        assert!(cut_short(cut(0, 0, 1920, 1020), screen, screen), "the edge with the bar is free");
+        assert!(cut_short(RECT::default(), screen, screen));
+    }
+    #[test]
+    fn a_window_that_shows_nothing_is_not_seen() {
+        unsafe {
+            let w = CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), None, WS_POPUP, 0, 0, 100, 100, None, None, None, None).unwrap();
+            let fade = |a| SetLayeredWindowAttributes(w, COLORREF(0), a, LWA_ALPHA).unwrap();
+            assert!(!unseen(id(w)), "nobody said how solid it is");
+            fade(0);
+            assert!(unseen(id(w)));
+            fade(1);
+            assert!(!unseen(id(w)), "on its way in");
+            SetWindowRgn(w, Some(CreateRectRgn(0, 0, 0, 0)), false);
+            assert!(unseen(id(w)));
+            SetWindowRgn(w, Some(CreateRectRgn(0, 0, 50, 50)), false);
+            assert!(!unseen(id(w)));
+            DestroyWindow(w).unwrap();
+        }
     }
     #[test]
     fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {
