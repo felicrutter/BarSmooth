@@ -545,6 +545,8 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut hush = Hush::default();
         let mut flight = false;
         let mut watch = Watch::default();
+        // Whether RAS says when a VPN comes or goes.
+        let mut hears = false;
         let mut watchers: Vec<DeviceWatcher> = vec![];
         let mut net = Net::default();
         let mut seen = Seen::default();
@@ -590,7 +592,14 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         crate::util::open(vpn::PAGE);
                     }
                 }
-                Cmd::Watch(w) => watch = w,
+                Cmd::Watch(w) => {
+                    watch = w;
+                    if w.vpn && !hears {
+                        // Not every VPN changes the status of the network.
+                        let send = own.clone();
+                        hears = vpn::watch(move || send.send(Cmd::Refresh).is_ok());
+                    }
+                }
                 Cmd::Airplane(on) => {
                     flight = on;
                     let list = hush.set(&resting(&radios()), on);
