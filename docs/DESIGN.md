@@ -438,7 +438,9 @@ The parser accepts any bytes without panicking.
 
 What was running before Smooth has sent its icon to Explorer already. Smooth asks for it as Explorer does after a restart, with `TaskbarCreated`: everybody
 at the start, then those without an icon after 3, 12 and 40 seconds, again whenever Explorer's window was in front of ours for a moment, and when somebody opens the
-panel with the icons. No window is asked more than eight times, so all of this comes to an end. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
+panel with the icons. Once an icon of a program can be seen here, its ordinary windows are left alone, but windows that only take messages never hear
+the broadcast and are asked one by one. No window is asked more than eight times for the same one of these reasons, so all of this comes to an end, and
+a restless start does not use up the questions for later. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
 
 Some messengers let their icon blink when somebody writes, and do nothing else. No message says so, but the picture is blank every other
 time. Twice within 2.5 seconds is blinking (`core/blink.rs`): the app turns amber on the bar like one whose window flashes, and the pill names it if it does so for windows.
