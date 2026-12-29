@@ -1753,6 +1753,10 @@ impl App {
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
                 };
+                // The next look is planned after painting, and numbers that say the same as before paint nothing.
+                if self.dirty == 0 {
+                    self.demand();
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
