@@ -108,6 +108,8 @@ struct Machine {
     eaten: [bool; 256],
     /// Keys whose press the other programs got to see before we decided.
     shown: [bool; 256],
+    /// The others are being told that a Win key we have answered was let go. Who kept it back sends all of it only now.
+    answered: bool,
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -130,6 +132,7 @@ impl Default for Machine {
             down: [false; 256],
             eaten: [false; 256],
             shown: [false; 256],
+            answered: false,
         }
     }
 }
@@ -255,7 +258,7 @@ impl Machine {
                 if down {
                     if !was && !self.win {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
+                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, injected && self.answered, now);
                         self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
                     }
                     if self.hidden {
@@ -517,7 +520,7 @@ pub fn pasting_by_hand() -> bool {
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        let mut passed = None;
+        let (mut passed, mut answered) = (None, false);
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
@@ -611,9 +614,18 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     return LRESULT(1);
                 }
+                answered = v.mask && !down && !injected && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN);
             }
         }
-        passed.unwrap_or_else(|| CallNextHookEx(None, code, w, l))
+        if answered {
+            // Who kept Win back sends it while we wait here.
+            STATE.with_borrow_mut(|(m, _)| m.answered = true);
+        }
+        let r = passed.unwrap_or_else(|| CallNextHookEx(None, code, w, l));
+        if answered {
+            STATE.with_borrow_mut(|(m, _)| m.answered = false);
+        }
+        r
     }
 }
 
@@ -1011,6 +1023,26 @@ mod tests {
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, true), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, false).key, Some(Key::Win));
+    }
+    #[test]
+    fn a_win_key_kept_back_until_it_is_let_go_counts_once() {
+        const V: u16 = VK_V.0;
+        // Alone, and after Win+V, of which the other program heard nothing.
+        for (keys, told) in [(&[(LWIN, true)][..], Some(Key::Win)), (&[(LWIN, true), (V, true), (V, false)], None)] {
+            let mut m = Machine::default();
+            run(&mut m, &ALL, keys);
+            assert_eq!(m.step(LWIN, false, &ALL, 100, false), Verdict { swallow: false, mask: true, key: told });
+            m.answered = true;
+            assert_eq!(m.step(LWIN, true, &ALL, 100, true), Verdict::default());
+            // Windows sees only this one, so its Start needs the meaningless key here too.
+            assert_eq!(m.step(LWIN, false, &ALL, 100, true), Verdict { swallow: false, mask: true, key: None });
+            m.answered = false;
+            // Afterwards a press is a press, whoever it comes from.
+            for sent in [false, true] {
+                m.step(LWIN, true, &ALL, 200, sent);
+                assert_eq!(m.step(LWIN, false, &ALL, 200, sent).key, Some(Key::Win));
+            }
+        }
     }
     #[test]
     fn stray_win_release_does_not_open_start() {

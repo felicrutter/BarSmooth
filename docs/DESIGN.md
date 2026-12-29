@@ -143,6 +143,7 @@ goes where its press went: if Windows saw Ctrl go down and not come up, it would
 
 Another program may hold a modifier back in its own hook and send it later. Grab And Move of PowerToys does it with Alt until the next key comes. If
 we have seen Alt and Windows has not, Tab goes to the other hooks first and we decide after them; whoever saw that press gets its release too.
+With Win it sends the whole press only when the key is let go, while we wait for the other hooks. We have answered it by then, so it opens nothing again.
 
 The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
 front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
