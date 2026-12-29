@@ -2,6 +2,7 @@
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::{pair, tr};
+use smooth_core::logon;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
@@ -9,7 +10,7 @@ use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -31,30 +32,105 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
+fn there(p: &str) -> bool {
+    Path::new(p).is_file()
+}
 /// Whether what stands there still starts something.
 fn starts(entry: &str) -> bool {
-    let there = |p: &str| Path::new(p).is_file();
     there(&smooth_core::removal::split(entry, there).0)
 }
+fn entry() -> Option<String> {
+    util::reg_text(HKEY_CURRENT_USER, RUN, APP)
+}
+/// Whether it was switched off in Task Manager.
+fn off() -> bool {
+    util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0))
+}
 pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
+    !off() && entry().is_some_and(|e| starts(&e))
+}
+/// Whether a task starts it besides the entry, see `core/logon.rs`.
+pub fn fast_start() -> bool {
+    entry().is_some_and(|e| logon::fast(&e))
 }
 /// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
 /// still there was chosen, and stays.
 pub fn mend_autostart() {
-    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
-        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
+    let Some((new, fast)) = entry().and_then(|e| logon::mended(&e, &exe().to_string_lossy(), there)) else { return };
+    if util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &new).is_ok() && fast {
+        util::thread("logon", || {
+            if change_task(true).is_ok() {
+                let _ = mark_fast(true);
+            }
+        });
     }
 }
+/// Without a task: that is asked for on its own. One that was there goes.
 pub fn set_autostart(on: bool) -> Done {
+    if let (true, Ok(task)) = (fast_start(), task_name()) {
+        // Nobody waits for it. Should it stay, it finds that it is not wanted.
+        let _ = schtasks(&["/delete", "/f", "/tn", &task]).spawn();
+    }
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &logon::entry(&exe().to_string_lossy(), false))
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
     }
+}
+
+fn schtasks(args: &[&str]) -> Command {
+    let mut c = Command::new(util::system("schtasks.exe"));
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    c
+}
+fn task_name() -> windows::core::Result<String> {
+    util::own_sid().map(|s| logon::task_name(&s)).ok_or_else(|| wrong(tr("Start faster")))
+}
+/// Make the task for the program of the `Run` entry, or remove it. Waits for the Task Scheduler, so not for the interface.
+pub fn change_task(on: bool) -> Done {
+    let name = task_name()?;
+    let does = |args: &[&str]| schtasks(args).status().is_ok_and(|s| s.success());
+    let done = if on {
+        let (Some(entry), Some(sid)) = (entry(), util::own_sid()) else { return Err(wrong(tr("Start faster"))) };
+        let xml = logon::task_xml(&sid, &smooth_core::removal::split(&entry, there).0);
+        let file = std::env::temp_dir().join(format!("smooth-logon-{}.xml", std::process::id()));
+        // The Task Scheduler reads UTF-16.
+        let bytes: Vec<u8> = std::iter::once(0xfeff).chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        let made = std::fs::write(&file, bytes).is_ok() && does(&["/create", "/f", "/tn", &name, "/xml", &file.to_string_lossy()]);
+        let _ = std::fs::remove_file(&file);
+        made
+    } else {
+        // It may be gone already, such as by a virus scanner.
+        does(&["/delete", "/f", "/tn", &name]) || !does(&["/query", "/tn", &name])
+    };
+    done.then_some(()).ok_or_else(|| wrong(tr("Start faster")))
+}
+/// Note in the `Run` entry that there is a task, or none any more. If starting with Windows was switched off in the
+/// meantime, the task goes again.
+pub fn mark_fast(on: bool) -> Done {
+    match entry() {
+        Some(e) => util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &logon::entry(&smooth_core::removal::split(&e, there).0, on)),
+        None if on => schtasks(&["/delete", "/f", "/tn", &task_name()?]).spawn().map(drop).map_err(wrong),
+        None => Ok(()),
+    }
+}
+/// What the task runs. It starts what the `Run` entry says and ends: ending the task must not take the guard of the taskbar along.
+pub fn from_task() {
+    let Some(exe) = logon::wanted(entry().as_deref(), off(), there) else { return };
+    // At sign-in Explorer may not have its taskbar yet, and what that is like has to be known before it is hidden.
+    let since = Instant::now();
+    while taskbar::main_bar() == 0 && since.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = start_apart(Path::new(&exe), &logon::QUIET);
+}
+/// Start a copy that belongs to nobody, if Windows allows that.
+fn start_apart(exe: &Path, args: &[&str]) -> std::io::Result<()> {
+    let spawn = |flags: u32| Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
+    let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
+    spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map(drop)
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -115,12 +191,13 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if let Some(before) = entry() {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &logon::entry(&path, false))?;
+            if logon::fast(&before) && change_task(true).is_ok() {
+                mark_fast(true)?;
+            }
         }
-        let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
-        let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
-        spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map_err(wrong)?;
+        start_apart(&to, &[]).map_err(wrong)?;
     }
     Ok(())
 }
@@ -152,6 +229,8 @@ pub fn uninstall() -> Done {
             let _ = std::fs::remove_file(f);
         }
     }
+    // Also one that the entry knows nothing of.
+    let _ = change_task(false);
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);

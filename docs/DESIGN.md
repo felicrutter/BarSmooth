@@ -570,6 +570,18 @@ A click on one of them offers to end it, after a question. By then the list may 
 that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
 Windows, unless it has a window.
 
+## Starting with Windows
+
+The `Run` entry in the registry starts Smooth, and it alone says whether to start. Windows can take a minute to get to it. *Start faster* adds a task
+of the Task Scheduler (`core/logon.rs`), with ordinary rights and for this user only. It is off at first, as some scanners distrust an unsigned program
+that makes a task. The entry stays and gets the arguments `"" --logon`: whoever comes second leaves without a word, and an older version, which only looks
+at the first argument, still starts. The mark is written after the task was made, so whatever goes wrong with the task, the entry is there.
+
+The task runs `--logon-task`, which looks whether the entry still wants it, waits for the taskbar of Explorer, as its state has to be noted before it is
+hidden, starts Smooth apart from the task and ends. Ending the task would otherwise take the guard along.
+
+Nothing on the interface's thread may ask a server, or the bar waits for it without a network. The full name of the user is such a question in a company.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

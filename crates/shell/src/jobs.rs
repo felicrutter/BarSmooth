@@ -100,6 +100,10 @@ pub enum Msg {
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
+    /// What the user is called.
+    User(String),
+    /// The task that starts Smooth faster was made or removed, or not.
+    FastStart(bool, windows::core::Result<()>),
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
@@ -397,6 +401,16 @@ pub fn describe(link: &Link, exe: String) {
         link.send(Msg::Name(exe, name));
     });
 }
+/// Ask Windows what the user is called, which can take long, see `util::user_name`.
+pub fn user(link: &Link) {
+    let link = link.clone();
+    thread("user", move || link.send(Msg::User(os::util::user_name())));
+}
+/// Make or remove the task that starts Smooth faster.
+pub fn fast_start(link: &Link, on: bool) {
+    let link = link.clone();
+    thread("logon", move || link.send(Msg::FastStart(on, crate::install::change_task(on))));
+}
 /// Ask Windows what is pinned in its Start menu.
 pub fn start_pins(link: &Link) {
     let link = link.clone();
@@ -659,7 +673,8 @@ pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {
     let (link, path) = (link.clone(), PathBuf::from(path));
     let dir = path.parent()?.to_path_buf();
     let written = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
-    let mut last = written(&path);
+    // Not looked at here: the interface would wait for a file on a server that does not answer. So the first news always counts.
+    let mut last = None;
     os::files::watch(&dir, move || {
         let now = written(&path);
         if now != std::mem::replace(&mut last, now) {
