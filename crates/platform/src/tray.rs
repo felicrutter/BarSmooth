@@ -335,6 +335,34 @@ impl Asked {
     }
 }
 
+/// A program adds its icon and then says in a second request which version of the messages it understands. If Explorer comes
+/// to the front between the two, the second one goes there. The icon looks right, but its menu never opens: we do not know
+/// that the program waits for `WM_CONTEXTMENU`. These are the windows that added an icon since we were last seen in front.
+#[derive(Default)]
+struct Added(HashSet<isize>);
+impl Added {
+    fn heard(&mut self, r: &Request) {
+        match r.what {
+            ADD => _ = self.0.insert(r.hwnd),
+            // It may well ask for the oldest one.
+            SETVERSION => _ = self.0.remove(&r.hwnd),
+            _ => {}
+        }
+    }
+    /// Whom to ask again. `led` says whether we were still in front, `back` whether we are again.
+    fn tick(&mut self, led: bool, back: bool, icons: &[Icon], shell: impl Fn(isize) -> bool) -> Vec<isize> {
+        if led {
+            self.0.clear();
+        }
+        if !back {
+            return vec![];
+        }
+        // They stay on the list: the answer can go to Explorer, too.
+        let unsure: HashSet<isize> = icons.iter().filter(|i| i.version == 0 && self.0.contains(&i.hwnd) && !shell(i.hwnd)).map(|i| i.hwnd).collect();
+        unsure.into_iter().collect()
+    }
+}
+
 /// Keep the badge of a window, or take it away. Says whether anything changed.
 fn put_badge(all: &mut Badges, window: isize, image: Option<Pixels>) -> bool {
     match image {
@@ -373,6 +401,7 @@ struct Host {
     post: Post<Event>,
     restart: Restart,
     asked: Asked,
+    added: Added,
     /// How many of `CALLS` are over.
     calls: usize,
 }
@@ -682,6 +711,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
+                    host.added.heard(&r);
                     match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
@@ -746,6 +776,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
+                let led = first == Some(h);
                 let mut back = false;
                 if first.is_some_and(|f| f != h) {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -761,8 +792,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         host.asked = Asked::default();
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
+                    let unsure = host.added.tick(led, back, &host.icons, |w| window_pid(w) == window_pid(bar));
                     if back {
-                        let more = host.asked.missing(owners(), &host.icons, window_pid);
+                        let mut more = host.asked.missing(owners(), &host.icons, window_pid);
+                        more.extend(unsure.into_iter().filter(|w| host.asked.again(*w)));
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
@@ -799,7 +832,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), added: Added::default(), calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1116,6 +1149,39 @@ mod tests {
         let icon = Icon { hwnd: 2, ..Default::default() };
         assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
         assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
+    }
+    #[test]
+    fn a_version_that_went_to_explorer_is_asked_for_again() {
+        let hear = |added: &mut Added, l: &mut Vec<Icon>, b: Vec<u8>| {
+            let r = parse(&b).unwrap();
+            added.heard(&r);
+            apply(l, &r, |_| None, drop);
+        };
+        let mut version = wire(SETVERSION, 7, 0, "");
+        version[8 + 800] = 4;
+        let (mut added, mut l) = (Added::default(), vec![]);
+        hear(&mut added, &mut l, wire(ADD, 7, 5, "x"));
+        assert!(added.tick(false, false, &l, |_| false).is_empty(), "an answer would go to Explorer");
+        assert!(added.tick(false, true, &l, |_| true).is_empty(), "Explorer is never asked");
+        assert_eq!(added.tick(false, true, &l, |_| false), [-256]);
+        assert_eq!(added.tick(false, true, &l, |_| false), [-256], "that answer went to Explorer as well");
+        // The program answers, this time to us.
+        hear(&mut added, &mut l, wire(ADD, 7, 5, "x"));
+        hear(&mut added, &mut l, version.clone());
+        assert_eq!((l.len(), l[0].version), (1, 4));
+        assert!(added.tick(false, true, &l, |_| false).is_empty(), "nothing is missing");
+
+        // We were in front all the time, so there was no second request.
+        let (mut added, mut l) = (Added::default(), vec![]);
+        hear(&mut added, &mut l, wire(ADD, 7, 5, "x"));
+        assert!(added.tick(true, false, &l, |_| false).is_empty());
+        assert!(added.tick(false, true, &l, |_| false).is_empty(), "an old program is left alone");
+
+        // Nor is one asked that chose the oldest version itself.
+        version[8 + 800] = 0;
+        hear(&mut added, &mut l, wire(ADD, 7, 5, "x"));
+        hear(&mut added, &mut l, version);
+        assert!(added.tick(false, true, &l, |_| false).is_empty());
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {
