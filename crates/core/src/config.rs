@@ -100,8 +100,8 @@ choice!(
     GpuShows { Load, Memory, Temperature }
 );
 choice!(
-    /// How much the meters say: all, a ring with one number, or only the number.
-    Meters { Full, Compact, Number }
+    /// How much the meters say: all, a ring with one number, or only the number. `Together`: they share one island, with a ring for each.
+    Meters { Full, Compact, Number, Together }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
@@ -641,6 +641,20 @@ impl Bar {
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
     }
+    /// What an island stands for on a screen: itself, or all the meters that share it. The first of them gives it its place.
+    pub fn sharing(&self, i: Island, screen: &str) -> Vec<Island> {
+        if self.meters == Meters::Together && i.meter() {
+            let all: Vec<_> = self.islands().filter(|k| k.meter() && self.is_on(*k, screen)).collect();
+            if all.contains(&i) {
+                return all;
+            }
+        }
+        vec![i]
+    }
+    /// The islands on the bar of a screen, from left to right.
+    pub fn islands_on<'a>(&'a self, screen: &'a str) -> impl Iterator<Item = Island> + 'a {
+        self.islands().filter(move |i| self.is_on(*i, screen) && self.sharing(*i, screen)[0] == *i)
+    }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
@@ -648,24 +662,35 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        let on = self.zone(i);
+        let all = match to {
+            // One that is new joins the others.
+            Some(_) if self.meters == Meters::Together && i.meter() => self.islands().filter(|k| k.meter()).chain(on.is_none().then_some(i)).collect(),
+            _ => vec![i],
+        };
+        if on == to && all.iter().all(|k| self.zone(*k) == to) {
             return;
         }
-        for z in Self::ZONES {
-            self.row_mut(z).retain(|x| *x != i);
-        }
+        let first = to.and_then(|z| self.row(z).iter().position(|k| all.contains(k)));
+        self.take_out(&all);
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        let at = first.unwrap_or(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() });
+        row.splice(at..at, all);
     }
-    /// Move an island into a row, behind another one there, or to its beginning.
-    pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+    fn take_out(&mut self, all: &[Island]) {
         for z in Self::ZONES {
-            self.row_mut(z).retain(|x| *x != i);
+            self.row_mut(z).retain(|x| !all.contains(x));
         }
+    }
+    /// Move an island into a row, behind another one there, or to its beginning. All that share it come along, or the next
+    /// of them would keep it where it was.
+    pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        let all = self.sharing(i, "");
+        self.take_out(&all);
         let row = self.row_mut(to);
         let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
-        row.insert(at, i);
+        row.splice(at..at, all);
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
@@ -1739,6 +1764,37 @@ mod tests {
         assert_eq!(c.order, [Pill, Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
+    #[test]
+    fn meters_that_share_an_island_stay_together() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\nmeters = 'together'\nleft = ['apps', 'cpu']\norder = ['pill', 'memory', 'status', 'network']").bar;
+        b.on_screen("second", |s| s.without = vec![Cpu]);
+        b.on_screen("third", |s| s.without = vec![Cpu, Network]);
+        let on = |b: &Bar, screen: &str| b.islands_on(screen).collect::<Vec<_>>();
+        // The first one that is on a screen gives the island its place there.
+        assert_eq!((on(&b, ""), b.sharing(Cpu, "")), (vec![Apps, Cpu, Pill, Status], vec![Cpu, Memory, Network]));
+        assert_eq!((on(&b, "second"), b.sharing(Memory, "second")), (vec![Apps, Pill, Memory, Status], vec![Memory, Network]));
+        assert_eq!(b.sharing(Memory, "third"), [Memory]);
+        assert_eq!((b.sharing(Cpu, "second"), b.sharing(Gpu, ""), b.sharing(Pill, "")), (vec![Cpu], vec![Gpu], vec![Pill]));
+        // Dragged on the second screen, it is in the same place on all of them.
+        b.move_to(Memory, Zone::Middle, Some(Status));
+        assert_eq!((&b.left[..], &b.order[..]), (&[Apps][..], &[Pill, Status, Cpu, Memory, Network][..]));
+        // A new one joins them, and choosing another row for one takes all.
+        b.put(Disk, Some(Zone::Middle));
+        assert_eq!(b.order, [Pill, Status, Cpu, Memory, Network, Disk]);
+        b.put(Memory, Some(Zone::Right));
+        assert_eq!((&b.order[..], &b.right[..]), (&[Pill, Status][..], &[Cpu, Memory, Network, Disk][..]));
+        b.put(Cpu, None);
+        assert_eq!(b.right, [Memory, Network, Disk]);
+        // In every other form each has a place of its own.
+        for form in [Meters::Full, Meters::Compact, Meters::Number] {
+            let mut b = Bar { meters: form, ..b.clone() };
+            assert_eq!((b.sharing(Memory, ""), b.islands_on("").count()), (vec![Memory], b.islands().count()));
+            b.move_to(Disk, Zone::Left, None);
+            b.put(Network, Some(Zone::Middle));
+            assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Disk, Apps][..], &[Pill, Status, Network][..], &[Memory][..]));
+        }
     }
     #[test]
     fn the_button_for_the_desktop_keeps_its_corner() {

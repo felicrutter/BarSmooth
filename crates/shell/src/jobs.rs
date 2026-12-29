@@ -68,7 +68,7 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats, Vec<(os::stats::By, Vec<os::stats::Process>)>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
@@ -307,12 +307,11 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
                 continue;
             };
             let now = s.sample(&ask);
-            let list = match &ask.top {
-                Some((by, windows)) => Some(s.top(6, *by, windows)),
-                None => {
-                    s.clear_top();
-                    None
-                }
+            let list = if ask.top.is_empty() {
+                s.clear_top();
+                vec![]
+            } else {
+                s.top(6, &ask.top, &ask.windows)
             };
             link.send(Msg::Stats(now, list));
         }

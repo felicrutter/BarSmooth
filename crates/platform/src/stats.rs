@@ -63,8 +63,9 @@ pub struct Ask {
     /// The name of a graphics card; empty for the busiest.
     pub card: String,
     pub celsius: bool,
-    /// The programs that take the most of something, and which processes have a window.
-    pub top: Option<(By, HashSet<u32>)>,
+    /// Of what to list the programs that take the most, and which processes have a window.
+    pub top: Vec<By>,
+    pub windows: HashSet<u32>,
 }
 
 #[derive(Default)]
@@ -177,8 +178,9 @@ impl Sampler {
         self.top_at = None;
     }
 
-    /// The hungriest programs, with the processes that work for them. `windows`: which have a window.
-    pub fn top(&mut self, n: usize, by: By, windows: &HashSet<u32>) -> Vec<Process> {
+    /// The hungriest programs, with the processes that work for them, for each of `by` from the same look. `windows`: which
+    /// have a window.
+    pub fn top(&mut self, n: usize, by: &[By], windows: &HashSet<u32>) -> Vec<(By, Vec<Process>)> {
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
@@ -201,7 +203,7 @@ impl Sampler {
         self.process_total = total;
         self.top_at = Some(now);
         let gpu = |all: &[Instance]| self.cards.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>());
-        smooth_core::stats::top(&samples, windows, n, by, gpu)
+        by.iter().map(|by| (*by, smooth_core::stats::top(&samples, windows, n, *by, gpu))).collect()
     }
     /// All of them at once, also those that cannot be opened: a third of them on a normal computer.
     fn processes(&mut self) -> Vec<Entry> {
@@ -381,11 +383,13 @@ mod tests {
     #[test]
     fn this_process_is_found_with_what_it_uses() {
         let mut s = Sampler::default();
-        s.top(1, By::Cpu, &HashSet::new());
+        s.top(1, &[By::Cpu], &HashSet::new());
         // Windows counts in steps of up to 16 ms, so over a shorter time the sum would say anything.
         std::thread::sleep(std::time::Duration::from_millis(300));
         let me = std::process::id();
-        let all = s.top(usize::MAX, By::Memory, &[me].into());
+        let lists = s.top(usize::MAX, &[By::Memory, By::Cpu], &[me].into());
+        let all = &lists[0].1;
+        assert!(lists[1].0 == By::Cpu && lists[1].1.len() == all.len() && lists[1].1[0].cpu >= all[0].cpu, "both are about the same look");
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();
         assert!(own.window && own.memory > 100_000 && own.exe.starts_with(&std::env::current_exe().unwrap().to_string_lossy()[..3]), "{own:?}");
         assert!(all.iter().map(|p| p.cpu).sum::<f32>() < 1.5);
@@ -412,7 +416,7 @@ mod tests {
         let mut s = Sampler::default();
         for _ in 0..5 {
             let t = Instant::now();
-            let v = s.top(8, By::Memory, &HashSet::new());
+            let v = s.top(8, &[By::Memory], &HashSet::new()).remove(0).1;
             println!("{:?} for {} processes: {:?}", t.elapsed(), s.per_process.len(), v.iter().map(|p| (p.memory >> 20, p.all.len())).collect::<Vec<_>>());
             std::thread::sleep(Duration::from_millis(500));
         }

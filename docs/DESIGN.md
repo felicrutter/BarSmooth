@@ -391,7 +391,7 @@ At the left or the right edge the bar is as narrow as it is high elsewhere, and 
 these words and turned into `x` and `y` at the end, so there is one bar and not four. Another edge begins all windows anew (`App::start_over`).
 
 - Text is never turned. `Flow` in `views/bar.rs` puts the parts of an island next to each other or below each other, and where that is not enough
-  the upright form stands next to the lying one. Meters are always compact there, and names next to icons are left out.
+  the upright form stands next to the lying one. Meters are always compact or all together there, and names next to icons are left out.
 - The pill has a short form in the column. When it has something to tell it lies down into the screen, in the form it has everywhere, over the
   windows (`State::pill_lies`), and none of its neighbours moves. What lasts, such as music or a timer, lies there for 3.5 seconds when it is new and
   while the pointer is on it. Where a panel is open, the short form has to do.
@@ -576,6 +576,11 @@ of a service known for video calls (`core/ics.rs`): a calendar may come from a s
 
 One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
 five next to a game. Hidden, it holds nothing open.
+
+"All together" is a form of the meters, not a way to group islands. `Bar::sharing` says which meters an island stands for on a screen, and everything
+that has to know asks there. The first of them that is on that screen gives the island its place, and `Bar::islands_on` leaves out the others. When it
+is dragged, or one of them is put into another row, all of them go there, or the next one would keep the island where it was. Their panel shows the parts
+of the separate panels in up to three columns and scrolls where the screen is too low. The lists of programs in it come from one look at the processes.
 
 The load of the processor is the number the Task Manager of the same Windows shows. Since Windows 11 24H2 that is the part of the time in which it was
 at work. Before, it was how much it got done compared with its normal clock (`% Processor Utility`), which is more when it runs faster than that.

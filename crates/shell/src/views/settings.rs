@@ -190,6 +190,7 @@ impl List<'_, '_, '_> {
     /// What to say about an island on the screen the settings are on: nothing, or that it has no room there.
     fn room(&mut self, i: Island) -> &'static str {
         let ui = &self.ui;
+        let i = ui.st.sharing(i, ui.ctx.monitor)[0];
         self.warn = self.lost.get_or_insert_with(|| crate::layout::no_room(ui.st, ui.p.shared(), ui.ctx)).contains(&i);
         if self.warn {
             tr("Not enough room on this screen")
@@ -751,7 +752,8 @@ fn islands(l: &mut List) {
         false => [tr("Left"), tr("Right")],
     };
     for i in Island::ALL.iter().copied() {
-        let now = cfg.bar.zone(i);
+        // Meters that share an island are all where that is.
+        let now = cfg.bar.zone(i).and_then(|_| cfg.bar.zone(cfg.bar.sharing(i, "")[0]));
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
@@ -821,13 +823,12 @@ fn islands(l: &mut List) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
-    // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
-        );
+    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) {
+        let all: &[Pick] =
+            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number, tr("All together") => Meters::Together);
+        // On an upright bar there is only room for the compact form of each.
+        let upright = [(all[1].0, !all[3].1, all[1].2.clone()), all[3].clone()];
+        l.pick(tr("Meters"), tr("Memory, processor and the like"), if cfg.bar.edge.upright() { &upright } else { all });
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {

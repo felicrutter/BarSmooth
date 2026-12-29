@@ -691,7 +691,8 @@ pub struct State {
     pub traffic: VecDeque<(f32, f32)>,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
-    pub top: Vec<os::stats::Process>,
+    /// The programs that take the most of what the open panel tells about.
+    pub top: Vec<(os::stats::By, Vec<os::stats::Process>)>,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -1210,8 +1211,11 @@ impl State {
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
-        let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.islands_on(self.key(monitor))
+    }
+    /// What an island of a screen stands for: itself, or all the meters that share it.
+    pub fn sharing(&self, i: Island, monitor: isize) -> Vec<Island> {
+        self.cfg.bar.sharing(i, self.key(monitor))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
