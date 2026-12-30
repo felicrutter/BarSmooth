@@ -1,7 +1,15 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
+<h1 align="center">BarSmooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/felicrutter/BarSmooth/releases/latest">Download</a> · <a href="docs/DEGISIKLIKLER.md">What BarSmooth changes (Turkish)</a> · <a href="https://github.com/fursonek/smooth">The original Smooth</a></p>
+
+> **This is an unofficial, modified version of [Smooth](https://github.com/fursonek/smooth)** by fursonek and its contributors, changed since
+> December 2026. It is not made, checked or supported by them: please report problems with BarSmooth here and not there. It is under the same
+> licence, the GNU GPL 3.0, and this repository holds the complete source of every release. The text below is that of Smooth, with our links.
+>
+> **Türkçe:** BarSmooth, [Smooth](https://github.com/fursonek/smooth) programının resmî olmayan, değiştirilmiş bir sürümüdür. Farkları
+> [burada](docs/DEGISIKLIKLER.md) yazar. Sorunları lütfen asıl Smooth'a değil, buraya bildirin. Lisansı aynıdır (GPL 3.0) ve her sürümün
+> kaynak kodunun tamamı bu depodadır.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -10,8 +18,6 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 > **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
-
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
 ## What it does
 
@@ -166,8 +172,8 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
-an ARM processor. It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/felicrutter/BarSmooth/releases/latest). It is for x64; on a PC with an ARM processor, build it yourself.
+It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -181,7 +187,7 @@ The file is not signed, so Windows may warn about it the first time. To build it
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 **If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+that the [release page](https://github.com/felicrutter/BarSmooth/releases) shows next to the file:
 
 ```
 (Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
@@ -191,8 +197,7 @@ If it differs, do not run the file. If it is the same, you have the published fi
 a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
 machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
 
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
+The releases of BarSmooth are built on the computer of its maintainer and not by GitHub, so there is no attestation for them.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
@@ -228,7 +233,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/felicrutter/BarSmooth/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
@@ -326,5 +331,7 @@ The film and the banner above are code too: see [`film`](film).
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+
+BarSmooth is a modified version of [Smooth](https://github.com/fursonek/smooth), whose authors hold the copyright on their parts.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

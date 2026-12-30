@@ -2,6 +2,15 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.8
+
+Yeni:
+
+- BarSmooth artık açık: kaynak kodu ve sürümleri [felicrutter/BarSmooth](https://github.com/felicrutter/BarSmooth) deposunda.
+- Program yeni sürümleri kendisi bulur ve bu depodan alır. *Ayarlar › Hakkında* bölümünden bakılır; kendiliğinden bakması orada
+  kapatılabilir. Tıklanmadan hiçbir şey kurulmaz.
+- Sürüm numarası her yerde BarSmooth'un kendi numarasıyla görünür (ör. 0.7.1-bar.8).
+
 ## v0.7.1-bar.7
 
 Yeni:

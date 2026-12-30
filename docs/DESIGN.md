@@ -674,7 +674,7 @@ here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
+1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z-bar.n`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
 2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
 3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no

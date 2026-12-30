@@ -3,35 +3,44 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
-/// BarSmooth: which of our builds of this version it is. The tag of its release is `v<version>-<BUILD>`.
-pub const BUILD: &str = "bar.7";
-/// BarSmooth: whether the program looks for new versions itself. The ones at `REPO` lack our changes and would take the place
-/// of this program, and ours are in a private repository, which nobody can ask without signing in.
-pub const LOOKS: bool = false;
+/// Where releases come from. BarSmooth: ours, because those of Smooth itself lack our changes and would take the place of them.
+pub const REPO: &str = "felicrutter/BarSmooth";
+/// BarSmooth: which of our builds of this version of Smooth it is. The tag of its release is `v<version>-bar.<BUILD>`.
+pub const BUILD: u32 = 8;
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u32, pub u32, pub u32);
+pub struct Version(pub u32, pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    /// `0.2.0-bar.3`, also with a `v` in front. The last number is the build of BarSmooth; without one it is Smooth itself, which
+    /// comes before all of them. A beta has something else after the three numbers and is not for everybody, so it is none.
     pub fn parse(s: &str) -> Option<Version> {
-        let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
-        let v = Version(n.next()??, n.next()??, n.next()??);
+        let number = |p: &str| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit()));
+        let s = s.trim().trim_start_matches('v');
+        let (s, build) = match s.split_once("-bar.") {
+            Some((s, b)) => (s, number(b).filter(|b| *b > 0)?),
+            None => (s, 0),
+        };
+        let mut n = s.split('.').map(number);
+        let v = Version(n.next()??, n.next()??, n.next()??, build);
         n.next().is_none().then_some(v)
     }
     /// The one that is running.
     pub fn own() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+        Version { 3: BUILD, ..Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default() }
     }
 }
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)?;
+        if self.3 > 0 {
+            write!(f, "-bar.{}", self.3)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -64,7 +73,8 @@ pub fn read(json: &str) -> Option<Release> {
     let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
     let digest = text(file, "digest").to_lowercase();
     let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
+        // Every release of ours has a build.
+        version: Version::parse(&text(&v, "tag_name")).filter(|v| v.3 > 0)?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
         size: file.get("size")?.as_u64()?,
@@ -156,12 +166,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0-bar.2", "draft": false, "prerelease": false, "html_url": "https://github.com/felicrutter/BarSmooth/releases/tag/v0.3.0-bar.2",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": FILE, "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "url": "https://api.github.com/repos/felicrutter/BarSmooth/releases/assets/1",
+                "browser_download_url": "https://github.com/felicrutter/BarSmooth/releases/download/v0.3.0-bar.2/smooth.exe",
             }],
         });
         change(&mut v);
@@ -174,17 +184,21 @@ mod tests {
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
-        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10)));
+        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10, 0)));
+        assert_eq!(v("v0.2.10-bar.12"), Some(Version(0, 2, 10, 12)));
         assert!(v("0.2.10") > v("0.2.9") && v("1.0.0") > v("0.99.99"));
-        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
+        assert!(v("0.2.9-bar.10") > v("0.2.9-bar.9") && v("0.2.9-bar.1") > v("0.2.9") && v("0.2.10-bar.1") > v("0.2.9-bar.12"));
+        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999", "1.2.3-bar", "1.2.3-bar.", "1.2.3-bar.0", "1.2.3-bar.+1", "1.2.3-bar.1.2", "1.2.3-bar.1-beta", "1.2-bar.3"] {
             assert_eq!(v(bad), None, "{bad}");
         }
-        assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+        let own = Version::own();
+        assert_eq!(own.to_string(), format!("{}-bar.{BUILD}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(v(&own.to_string()), Some(own));
     }
     #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
-        assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
+        assert_eq!((r.version, r.size), (Version(0, 3, 0, 2), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
@@ -201,30 +215,37 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
+        assert_eq!(answer(|v| v["tag_name"] = "v0.3.0".into()), None);
+        let theirs = |k: &'static str| answer(move |v| v["assets"][0][k] = "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into());
+        assert_eq!(theirs("browser_download_url"), None);
         assert_eq!(answer(|v| v["assets"][0]["name"] = OTHER.into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/felicrutter/BarSmooth-shell/releases/download/v0.3.0-bar.2/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/felicrutter/BarSmooth/releases/download/v0.3.0-bar.2/smooth.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
     fn told_once() {
         let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+        assert!(m.tell(Version(0, 3, 0, 1)) && !m.tell(Version(0, 3, 0, 1)) && !m.tell(Version(0, 2, 9, 4)) && m.tell(Version(0, 3, 0, 2)) && m.tell(Version(0, 3, 1, 1)));
     }
     #[test]
     fn after_an_update() {
         let mut m = Memory::default();
         // The very first start is no update.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
-        assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
-        assert_eq!(m.begin(Version(0, 3, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 1)), None);
+        assert_eq!(m.begin(Version(0, 3, 0, 1)), Some(News::Updated));
+        assert_eq!(m.begin(Version(0, 3, 0, 1)), None);
         // Back to an old one by hand.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 1)), None);
+        // Another build of the same version, and the first one that remembers its build.
+        assert_eq!(m.begin(Version(0, 2, 0, 2)), Some(News::Updated));
+        m.ran = "0.2.0".into();
+        assert_eq!(m.begin(Version(0, 2, 0, 1)), Some(News::Updated));
         m.failed = "0.3.1".into();
-        assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 1)), Some(News::Failed("0.3.1".into())));
+        assert_eq!(m.begin(Version(0, 2, 0, 1)), None);
     }
 }
