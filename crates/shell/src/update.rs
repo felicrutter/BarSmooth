@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, LARGEST, LOOKS, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -47,6 +47,9 @@ pub fn clean_beside(exe: &Path) {
 }
 
 pub fn look(link: &Link) {
+    if !LOOKS {
+        return link.send(Msg::Release(Answer::Nothing));
+    }
     let link = link.clone();
     thread("update", move || {
         link.send(Msg::Release(match web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")) {

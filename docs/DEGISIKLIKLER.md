@@ -1,0 +1,29 @@
+# BarSmooth'un Smooth'tan farkı
+
+`CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
+
+## v0.7.1-bar.1
+
+Yeni:
+
+- Kartlar: çubukta kendi metnin ve arkasında bir panel; bir dosyadan veya https adresinden. Neyi okuduğuna izin verene kadar kapalı ([CARDS.md](CARDS.md)).
+- Başlat'ta sabitlenen uygulamalar adlandırılmış gruplara ayrılabilir.
+- Bütün ölçümler tek adada toplanabilir.
+- Çubuğun uçlarındaki adalar ortadakilerin yanına gelip ortada tek sıra olabilir.
+- Haptaki müzik yalnızca kapak resmi olarak gösterilebilir; Ana panel selamlama yerine tarihle başlayabilir.
+- Oturum açılışında daha hızlı başlama seçeneği.
+- Tepsi simgeleri siyah beyaz çizilebilir.
+- Windows'un ayrı tuttuğu VPN bağlantıları da listelenir ve bağlanır.
+
+Düzeltilen:
+
+- Uykudan sonra çubuk hemen ve bütün olarak geri gelir; ekran kartı aygıtı gerektiğinde yenilenir.
+- Tepsi simgeleri: eksik kalanlar, gizliyken görünenler, tek tıklamaya cevap vermeyenler.
+- Alt+Tab ve Win tuşu, başka bir program tuşu tutunca iki kez açılmaz.
+- Smooth yönetici olarak çalışsa da açtığı programlar yönetici haklarını almaz.
+- Yeniden başlatmadan sonra uygulamalar yalnızca Windows'ta öyle ayarlıysa açılır.
+- Ayarlar açık kalır ve ekranlar arasında taşınabilir.
+
+Kapatılan:
+
+- Program kendisi yeni sürüm aramaz: asıl Smooth'un dosyası bizimkinin yerine geçerdi. Yeni sürümler [BARSMOOTH.md](BARSMOOTH.md) ile gelir.
