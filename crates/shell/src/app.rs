@@ -328,6 +328,8 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     /// When a button of the mouse went down on our glass.
     pub pressed_at: Instant,
+    /// The last press on the edge of the settings: where, and when.
+    pub rim_pressed: Option<((i32, i32), Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -531,6 +533,7 @@ impl App {
             steps: Default::default(),
             flipped: None,
             pressed_at: Instant::now(),
+            rim_pressed: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -2872,7 +2875,7 @@ impl App {
         if self.shown.settings.is_none() {
             return;
         }
-        if matches!(self.grab, crate::input::Grab::Sheet(..)) {
+        if matches!(self.grab, crate::input::Grab::Sheet(..) | crate::input::Grab::Size { .. }) {
             win::capture(None);
             self.grab = crate::input::Grab::None;
         }

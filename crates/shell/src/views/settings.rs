@@ -16,9 +16,14 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
+/// The most a screen has room for.
+pub fn room(ctx: Ctx) -> (f32, f32) {
+    (ctx.w - 24.0, ctx.h - 90.0)
+}
 const NAV: f32 = 216.0;
+/// Narrower than that, the pages are only icons, so that the rows keep their room.
+const NARROW: f32 = 860.0;
+const NAV_ICONS: f32 = 64.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
@@ -44,15 +49,21 @@ fn page(p: Page) -> (char, &'static str) {
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
-    let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
+    let narrow = a.w < NARROW;
+    let mut nav = a.cut_left(if narrow { NAV_ICONS } else { NAV }).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
-    mark(ui, top.cut_left(22.0).center(20.0, 20.0));
-    top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(4.0);
-    ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
-    nav.cut_top(8.0);
+    if narrow {
+        mark(ui, top.center(20.0, 20.0));
+        nav.cut_top(4.0);
+    } else {
+        top.cut_left(8.0);
+        mark(ui, top.cut_left(22.0).center(20.0, 20.0));
+        top.cut_left(10.0);
+        ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+        nav.cut_top(4.0);
+        ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
+        nav.cut_top(8.0);
+    }
     let step = (nav.h / Page::ALL.len() as f32).min(38.0);
     let finding = finding(ui.st);
     for x in Page::ALL {
@@ -62,11 +73,17 @@ pub fn draw(ui: &mut Ui, p: Page) {
         if on {
             ui.out.ring = Some((r, 12.0));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        let spot = ui.spot(r, name, 12.0, Act::Open(What::Settings(x)));
+        spot.role = Role::Radio(on);
+        if narrow {
+            spot.tip = Some(name.into());
+        }
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        if !narrow {
+            q.cut_left(11.0);
+            ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        }
         if x == Page::About && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
@@ -75,6 +92,11 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if narrow {
+        head.cut_right(10.0);
+        ui.field(head.cut_right(200.0).center(200.0, 34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
+        head.cut_right(10.0);
+    }
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -1504,6 +1526,7 @@ mod tests {
         let stays = [
             "general.name",
             "general.welcomed",
+            "general.settings_size",
             "games.exes",
             "bar.pins",
             "bar.start_pins",

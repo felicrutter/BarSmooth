@@ -140,7 +140,7 @@ thread_local! {
     /// Asked once, until a setting of Windows changes.
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -189,14 +189,35 @@ fn finger(w: WPARAM) -> bool {
     let mut t = POINTER_INPUT_TYPE::default();
     unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+/// What the pointer looks like over our windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Text,
+    /// Over an edge or a corner that can be dragged: on which side, from left to right and from top to bottom.
+    Size(i8, i8),
+}
+impl Cursor {
+    fn show(self) {
+        let name = match self {
+            Cursor::Text => IDC_IBEAM,
+            Cursor::Arrow | Cursor::Size(0, 0) => IDC_ARROW,
+            Cursor::Size(_, 0) => IDC_SIZEWE,
+            Cursor::Size(0, _) => IDC_SIZENS,
+            Cursor::Size(x, y) if x == y => IDC_SIZENWSE,
+            Cursor::Size(..) => IDC_SIZENESW,
+        };
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            if let Ok(c) = LoadCursorW(None, name) {
                 SetCursor(Some(c));
             }
         }
+    }
+}
+pub fn cursor(c: Cursor) {
+    if CURSOR.replace(c) != c {
+        c.show();
     }
 }
 
@@ -258,9 +279,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                CURSOR.get().show();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),

@@ -1026,6 +1026,28 @@ impl Overlay {
         by
     }
 
+    /// The edge or corner of the settings at that point, if nothing lies over them there.
+    pub fn settings_rim(&self, st: &State, x: f32, y: f32) -> Option<(i8, i8)> {
+        let s = self.settings.as_ref()?;
+        let side = layout::rim(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), (x, y))?;
+        matches!(self.hit(st, x, y), Some((Slot::Settings, _))).then_some(side)
+    }
+    /// Show the settings as large as they are to be now, without a spring. `at`: where their corner goes, if not where they are
+    /// by their distance from the middle. Returns that distance.
+    pub fn size_settings(&mut self, st: &State, motion: Motion, at: Option<(f32, f32)>) -> (f32, f32) {
+        let Some(s) = self.settings.as_mut() else { return st.settings_at };
+        let size = views::size(st, &self.gfx.shared, self.ctx, &s.what);
+        let m = layout::middle(self.ctx, size);
+        let (r, by) = layout::aside(self.ctx, size, at.map_or(st.settings_at, |(x, y)| (x - m.x, y - m.y)));
+        if r != s.rect {
+            let what = s.what.clone();
+            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let _ = s.update(&cx, &what, r, 0, None);
+            self.mask(st);
+        }
+        by
+    }
+
     /// They go to another screen: what they show, and how far down.
     pub fn give_settings(&mut self, st: &State) -> Option<(What, f32)> {
         let s = self.settings.take()?;

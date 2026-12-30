@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.7
+
+Yeni:
+
+- Ayarlar penceresi kenarından veya köşesinden tutulup küçültülebilir ve büyütülebilir. Son boyutu hatırlanır; kenara çift tıklamak
+  ilk boyutuna döndürür. Pencere daralınca soldaki menü yalnızca simge olur.
+
 ## v0.7.1-bar.6
 
 Yeni:

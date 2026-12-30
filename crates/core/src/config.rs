@@ -437,6 +437,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// How wide and how high the settings are, as far as the screen has room for that.
+    pub settings_size: [f32; 2],
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -1188,6 +1190,10 @@ pub struct Ai {
 impl General {
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
+    pub const SETTINGS: [f32; 2] = [880.0, 620.0];
+    /// Below that, their pages and rows no longer have room.
+    pub const SETTINGS_MIN: [f32; 2] = [640.0, 460.0];
+    const SETTINGS_MAX: f32 = 8000.0;
     /// The size for a place on the slider. It moves in steps, so that a whole number is easy to hit.
     pub fn size_at(v: f32) -> f32 {
         ((Self::SIZE_MIN + (Self::SIZE_MAX - Self::SIZE_MIN) * v) / 5.0).round() * 5.0
@@ -1211,6 +1217,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            settings_size: General::SETTINGS,
         }
     }
 }
@@ -1525,6 +1532,9 @@ impl Config {
         }
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
+        for (i, part) in self.general.settings_size.iter_mut().enumerate() {
+            *part = if part.is_finite() { part.clamp(General::SETTINGS_MIN[i], General::SETTINGS_MAX).round() } else { General::SETTINGS[i] };
+        }
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
@@ -1603,6 +1613,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_settings_are_never_too_small_to_be_used() {
+        let sized = |w, h| {
+            let mut c = Config::default();
+            c.general.settings_size = [w, h];
+            c.repair();
+            c.general.settings_size
+        };
+        assert_eq!(sized(1000.4, 700.0), [1000.0, 700.0]);
+        assert_eq!(sized(0.0, -5.0), General::SETTINGS_MIN);
+        assert_eq!(sized(f32::NAN, f32::INFINITY), General::SETTINGS);
+    }
     #[test]
     fn cards_have_a_place_among_the_islands() {
         let card = |n: &str| Island::Plugin(crate::cards::Id::new(n).unwrap());

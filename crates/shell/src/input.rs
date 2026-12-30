@@ -69,6 +69,12 @@ pub enum Grab {
     Beside,
     /// The settings, taken where there is nothing to click: at which part of their width and height.
     Sheet((f32, f32)),
+    /// The settings by an edge or a corner: which one, where they were then, and where the pointer was on their screen.
+    Size {
+        side: (i8, i8),
+        was: Rect,
+        from: (f32, f32),
+    },
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -296,7 +302,30 @@ impl App {
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(grip) => self.carry_settings(*grip),
+            Grab::Size { side, was, from } => self.stretch_settings(*side, *was, *from),
         }
+    }
+
+    /// The settings get larger or smaller by the edge that is held. Only the sides that move are
+    /// remembered: the other one may just have less room on this screen.
+    fn stretch_settings(&mut self, side: (i8, i8), was: Rect, from: (f32, f32)) {
+        let Some(s) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().find(|s| s.m.id == p.monitor)) else { return };
+        let (x, y) = s.desktop_point(self.last.0, self.last.1);
+        let [w, h] = General::SETTINGS_MIN;
+        let r = crate::layout::stretched(s.ctx, was, side, (x - from.0, y - from.1), (w, h), crate::views::settings::room(s.ctx));
+        self.size_settings((side.0 != 0).then_some(r.w), (side.1 != 0).then_some(r.h), Some((r.x, r.y)));
+    }
+    /// Another width or height for the settings. `at`: where their corner goes; without it they stay where they are.
+    fn size_settings(&mut self, w: Option<f32>, h: Option<f32>, at: Option<(f32, f32)>) {
+        let Some(n) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
+        let size = &mut self.st.cfg.general.settings_size;
+        let before = *size;
+        *size = [w.unwrap_or(size[0]), h.unwrap_or(size[1])];
+        if *size != before {
+            self.unsaved.config = true;
+            self.later(Tick::Save, 400);
+        }
+        self.st.settings_at = self.screens[n].size_settings(&self.st, self.motion, at);
     }
 
     /// The settings follow the pointer. They are always whole on one screen: the one it is on.
@@ -421,6 +450,12 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s);
+        win::cursor(match at.and_then(|(x, y)| self.screens[n].settings_rim(&self.st, x, y)).filter(|_| hit.is_some()) {
+            Some((x, y)) => win::Cursor::Size(x, y),
+            None if spot.is_some_and(|s| s.role == Role::Field) => win::Cursor::Text,
+            None => win::Cursor::Arrow,
+        });
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
             for ((w, slot), on) in [(self.edge, false), (edge, true)].into_iter().filter_map(|(e, on)| Some((e?, on))) {
@@ -462,7 +497,6 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if self.panel() == Some(&What::Switcher) && self.switch_cursor.is_none() {
             let over = spot.as_ref().and_then(|s| window_of(&s.act));
@@ -718,6 +752,20 @@ impl App {
         if slot == Slot::Settings {
             self.close_beside();
         }
+        if let (Button::Left, Some(side)) = (button, self.screens[n].settings_rim(&self.st, x, y)) {
+            self.settings_to_front();
+            // Twice on the edge: as large as they were at first.
+            let again = self.rim_pressed.replace(((sx, sy), Instant::now()));
+            if again.is_some_and(|(at, when)| clicked_again(at, (sx, sy), when.elapsed(), false)) {
+                self.rim_pressed = None;
+                let [w, h] = General::SETTINGS;
+                return self.size_settings(Some(w), Some(h), None);
+            }
+            let Some(was) = self.screens[n].surface(slot).map(|s| s.rect) else { return };
+            win::capture(Some(h));
+            self.grab = Grab::Size { side, was, from: (x, y) };
+            return;
+        }
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
             win::capture(Some(h));
             self.grab = Grab::Scroll(slot, d);
@@ -904,7 +952,7 @@ impl App {
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             // The keyboard comes along to another screen.
-            Grab::Sheet(..) if self.settings_keys => self.settings_to_front(),
+            Grab::Sheet(..) | Grab::Size { .. } if self.settings_keys => self.settings_to_front(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -945,7 +993,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Size { .. } | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
