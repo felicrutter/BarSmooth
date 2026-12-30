@@ -68,6 +68,9 @@ this pace. Those who want more on the bar can have a ring with the symbol of the
 with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
 
+**Cards** are islands of your own. A few lines of text name a file or an `https://` address, and the value in it stands on the bar, with a panel behind it. A card runs
+no program, and reads nothing before you have agreed to exactly what it reads. [How to make one](docs/CARDS.md).
+
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
 under *Notifications*.
@@ -231,6 +234,7 @@ else talks to the network only once you switch it on:
 | Calendars | the `.ics` addresses you add |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
+| [Cards](docs/CARDS.md) | the `https://` address of each card you switch on, while it can be seen |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
@@ -252,7 +256,7 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 - **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point
   under the pointer.
 - **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
-  what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
+  what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions, and the file of each card you switch on. Changed are only the status line of Claude Code when you connect it, with a copy of the old
   file beside it, and the shortcut to a recent file that you take off the list.
 
 ## Several accounts of Claude Code

@@ -557,6 +557,23 @@ All banners of Windows share one window. To hide them, it is moved below the scr
 place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
 new notification explains.
 
+## Cards
+
+A card is a folder in `plugins` with a `plugin.toml` that names one file or one address ([the format](CARDS.md), `core/cards.rs`). Its author is a stranger, and so is whoever writes
+what it reads, so the worst they can do has to be a wrong text. No part of a card is ever run.
+
+The order of the bar says where a card stands, never that it may be read: anybody can write to `config.toml`. The consent is in `plugins.json`, with the
+SHA-256 of the bytes that were parsed for the question. Every look into the folder compares again, and everything that reads or shows a card goes through `Entry::on`.
+A card that is off or whose folder is gone is as wide as an empty tray, that is not there, and keeps its place in the order.
+
+A file is read again when Windows tells that it has changed, an address when it is due, and both only while the card is on the bar of a screen that is on, or
+in the open panel. Each read has a thread of its own, one per card, so a slow drive or server holds up nobody else. How old a value is counts from when it was written or
+answered; one timer is set for the next moment at which something is due or gets old, and there is none without cards. Without a folder there is not even a watch.
+
+A path must not lead to another computer, because Windows would sign in there. So `platform/cards.rs` takes only drives of this computer, follows no
+link on the way, and asks Windows once more where the opened file really is. Redirects of an address are followed by hand and stay on its host
+(`web::card`).
+
 ## Calendars
 
 A `Date` is always a Gregorian one, in the files, in what is typed and in every sum. Another calendar is only a way to show it, chosen under
@@ -661,6 +678,8 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
+| `plugins` | the cards, one folder each; Smooth only reads there |
+| `plugins.json` | the cards that were agreed to, each with the hash of its `plugin.toml`; if it cannot be read, all are off |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
@@ -673,7 +692,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `start-groups`, `start-group-full`, `start-group-rename`, `start-group-drag`, `menu-group`, `menu-group-move`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `start-groups`, `start-group-full`, `start-group-rename`, `start-group-drag`, `menu-group`, `menu-group-move`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `card-bar`, `card-panel`, `card-panel-old`, `card-panel-none`, `card-settings`, `card-consent-web`, `card-consent-file`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

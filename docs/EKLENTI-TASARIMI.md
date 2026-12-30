@@ -1,6 +1,6 @@
 # Eklenti sistemi: tasarım taslağı
 
-Durum: karar bekliyor, kod yazılmadı. 30 Aralık 2026.
+Durum: 1. aşama (kartlar) yazıldı, biçimi [CARDS.md](CARDS.md) anlatıyor. 2. aşama karar bekliyor, kodu yok. 30 Aralık 2026.
 
 ## Öneri
 
@@ -66,7 +66,7 @@ Kaynak, PR #341'in biçimini doğrudan da verebilir (`{"icon", "text", "panel"}`
 - **Değişirse yeniden sorar.** Onay, `plugin.toml` dosyasının özetiyle birlikte saklanır. Dosya değişince kart kapanır.
 - **Okunan dosya dışarı gitmez.** Adres sabittir, içine değer konamaz.
 - **Ağ yolları reddedilir.** `\\sunucu\...` gibi bir yol, Windows oturum bilgisini o sunucuya gönderebilir.
-- **Başka siteye yönlendirme reddedilir.** `web.rs` şu an yönlendirmeleri sınırlamıyor, bunu eklemek gerekir.
+- **Başka siteye yönlendirme reddedilir.** Kartlar için `web::card` bunu denetler.
 - **Bağlantılar sınırlıdır.** Yalnızca `https://` ve yalnızca kaynağın sitesi ya da dosyada yazan siteler açılır.
 - **Boyutlar sınırlıdır.** Cevap en çok 1 MB, yazı 40 karakter, panel 50 satır.
 - **Anahtar saklanmaz.** Şifre veya API anahtarı isteyen adresler ilk sürümde desteklenmez.
