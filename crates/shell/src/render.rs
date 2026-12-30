@@ -162,6 +162,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-joined" => {
+            // Two pieces: the apps with the clock, and all that comes before the pill.
+            st.cfg.bar.join(Island::Status, Island::Apps, Some(Island::Apps));
+            st.cfg.bar.join(Island::Memory, Island::Disk, Some(Island::Disk));
+            st.cfg.bar.join(Island::Cpu, Island::Memory, Some(Island::Memory));
+            return Some(vec![]);
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
@@ -994,9 +1001,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let pieces = if whole { vec![] } else { layout::pieces(st, &all, None) };
+                for (of, r) in &pieces {
+                    glass(p, st, r.offset(cut.0, cut.1), views::radius(st, &What::Island(of[0]), (r.w, r.h)));
+                }
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                    if pieces.iter().any(|p| p.0.contains(i)) {
+                        // It lies on the glass of its piece.
+                    } else if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);

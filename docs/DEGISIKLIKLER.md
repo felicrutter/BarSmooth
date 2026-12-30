@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.6
+
+Yeni:
+
+- Çubuktaki bir bölüm başka bir bölümün üstüne bırakılınca ikisi tek kapsül olur; bırakmadan önce hedefin çevresinde çizgi çıkar.
+  Birleşik kapsül sürüklenince bütün olarak taşınır. Bir parçayı ayırmak için üstünde kısa bir an basılı tutup sürüklemek yeter.
+
 ## v0.7.1-bar.5
 
 Yeni:

@@ -318,6 +318,11 @@ fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D
     Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
 }
 
+/// The same for lists of lists.
+fn known_lists<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<Vec<T>>, D::Error> {
+    Ok(known::<D, Vec<toml::Value>>(d)?.into_iter().map(|l| l.into_iter().filter_map(|v| v.try_into().ok()).collect()).collect())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -478,6 +483,9 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Islands that are one piece where they are next to each other. None is there twice.
+    #[serde(deserialize_with = "known_lists")]
+    pub joined: Vec<Vec<Island>>,
     /// The rows lie next to each other, in the middle of the screen.
     pub packed: bool,
     /// Neither islands nor apps can be dragged to another place.
@@ -676,6 +684,7 @@ impl Bar {
         }
         let first = to.and_then(|z| self.row(z).iter().position(|k| all.contains(k)));
         self.take_out(&all);
+        self.separate(&all);
         let Some(z) = to else { return };
         let row = self.row_mut(z);
         let at = first.unwrap_or(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() });
@@ -688,12 +697,61 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning. All that share it come along, or the next
     /// of them would keep it where it was.
+    /// So does what is one piece with it, and it never goes into the middle of another piece.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
-        let all = self.sharing(i, "");
+        let all = self.piece(i);
+        let after = after.and_then(|a| self.piece(a).into_iter().rfind(|k| !all.contains(k)));
+        self.place(all, to, after);
+    }
+    fn place(&mut self, all: Vec<Island>, to: Zone, after: Option<Island>) {
         self.take_out(&all);
         let row = self.row_mut(to);
         let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
         row.splice(at..at, all);
+    }
+    /// Whether these two are one piece when they are next to each other.
+    pub fn together(&self, a: Island, b: Island) -> bool {
+        self.zone(a) == self.zone(b) && self.joined.iter().any(|g| g.contains(&a) && g.contains(&b))
+    }
+    /// All that is one piece with an island, in the order of the row, with the meters that share a place in it.
+    pub fn piece(&self, i: Island) -> Vec<Island> {
+        let Some(row) = self.zone(i).map(|z| self.row(z)) else { return vec![i] };
+        let run = row.chunk_by(|a, b| self.together(*a, *b)).find(|r| r.contains(&i)).unwrap_or_default();
+        let mut all = vec![];
+        for k in run.iter().flat_map(|k| self.sharing(*k, "")) {
+            if !all.contains(&k) {
+                all.push(k);
+            }
+        }
+        all
+    }
+    /// Make one piece of an island and another one, with all that belongs to either. It goes behind `after`, which is part of
+    /// that piece, or to its beginning.
+    pub fn join(&mut self, i: Island, to: Island, after: Option<Island>) {
+        let (all, with) = (self.piece(i), self.piece(to));
+        let Some(z) = self.zone(to).filter(|_| self.zone(i).is_some() && !all.contains(&to)) else { return };
+        // Behind all the meters that share a place.
+        let after = after.and_then(|a| self.sharing(a, "").pop()).filter(|a| with.contains(a));
+        let after = after.or_else(|| self.row(z).iter().take_while(|k| !with.contains(k)).filter(|k| !all.contains(k)).last().copied());
+        self.separate(&all);
+        self.separate(&with);
+        self.joined.push(with.iter().chain(&all).copied().collect());
+        self.place(all, z, after);
+    }
+    /// Take an island out of its piece. From the middle it goes behind it, so that the others stay together.
+    pub fn take_apart(&mut self, i: Island) {
+        let (all, piece) = (self.sharing(i, ""), self.piece(i));
+        let rest = |k: &&Island| !all.contains(k);
+        let inside = piece.iter().take_while(|k| rest(k)).count() > 0 && piece.iter().rev().take_while(|k| rest(k)).count() > 0;
+        let last = piece.iter().copied().rfind(|k| !all.contains(k));
+        self.separate(&all);
+        if let (true, Some(z)) = (inside, self.zone(i)) {
+            self.place(all, z, last);
+        }
+    }
+    fn separate(&mut self, all: &[Island]) {
+        self.joined.iter_mut().for_each(|g| g.retain(|k| !all.contains(k)));
+        self.joined.retain(|g| g.len() > 1);
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
@@ -708,6 +766,7 @@ impl Bar {
         if self.layout() == Some(to) {
             return;
         }
+        self.joined.clear();
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
@@ -724,7 +783,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
-        (self.left, self.order, self.right, self.packed) = (new.left, new.order, new.right, new.packed);
+        (self.left, self.order, self.right, self.joined, self.packed) = (new.left, new.order, new.right, new.joined, new.packed);
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -737,8 +796,9 @@ impl Bar {
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
         if self.zone(Island::Tray).is_none() && self.has_tray() {
+            let first = self.piece(Island::Status)[0];
             let row = self.row_mut(self.zone(Island::Status).unwrap_or_default());
-            let at = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            let at = row.iter().position(|i| *i == first).unwrap_or(0);
             row.insert(at, Island::Tray);
         }
     }
@@ -782,6 +842,9 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        self.joined.iter_mut().for_each(|g| g.retain(|i| seen.insert(*i)));
+        self.joined.retain(|g| g.len() > 1);
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
@@ -1179,6 +1242,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            joined: vec![],
             packed: false,
             locked: false,
             all_screens: true,
@@ -1790,6 +1854,61 @@ mod tests {
         assert_eq!(c.order, [Pill, Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
+    #[test]
+    fn islands_become_one_piece_and_come_apart() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\norder = ['apps', 'tray', 'status', 'ai']\nright = ['pill', 'show-desktop']").bar;
+        b.join(Ai, Status, Some(Status));
+        assert_eq!((&b.order[..], &b.joined[..], b.piece(Ai)), (&[Apps, Tray, Status, Ai][..], &[vec![Status, Ai]][..], vec![Status, Ai]));
+        assert!(b.together(Status, Ai) && !b.together(Tray, Status));
+        // From another row, to the beginning. Then all of it moves, and nothing gets into it.
+        b.join(Pill, Ai, None);
+        assert_eq!((&b.order[..], &b.right[..]), (&[Apps, Tray, Pill, Status, Ai][..], &[ShowDesktop][..]));
+        b.move_to(Tray, Zone::Middle, Some(Status));
+        assert_eq!(b.order, [Apps, Pill, Status, Ai, Tray]);
+        b.move_to(Status, Zone::Right, None);
+        assert_eq!((&b.order[..], &b.right[..]), (&[Apps, Tray][..], &[Pill, Status, Ai, ShowDesktop][..]));
+        let all = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+        // Two pieces become one.
+        let mut two = b.clone();
+        two.join(Tray, Apps, Some(Apps));
+        two.join(Apps, Pill, Some(Ai));
+        assert_eq!((&two.right[..], two.joined.len()), (&[Pill, Status, Ai, Apps, Tray, ShowDesktop][..], 1));
+        two.join(Apps, Pill, None);
+        assert_eq!(two.right, [Pill, Status, Ai, Apps, Tray, ShowDesktop], "it is one already");
+        // Out of the middle it goes behind the others, from an end it stays where it is.
+        b.take_apart(Status);
+        assert_eq!((&b.right[..], b.piece(Pill), b.piece(Status)), (&[Pill, Ai, Status, ShowDesktop][..], vec![Pill, Ai], vec![Status]));
+        b.take_apart(Pill);
+        assert_eq!((&b.right[..], b.joined.len()), (&[Pill, Ai, Status, ShowDesktop][..], 0));
+        // Put into another row, taken off the bar, or everything in a new order.
+        b.join(Ai, Pill, Some(Pill));
+        let mut c = b.clone();
+        c.put(Ai, Some(Zone::Left));
+        assert!(c.joined.is_empty());
+        c = b.clone();
+        c.put(Ai, None);
+        c.put(Ai, Some(Zone::Right));
+        assert!(c.joined.is_empty());
+        b.reset_layout();
+        assert!(b.joined.is_empty());
+        // Written by hand, with names nobody knows and one that is there twice.
+        let c = Config::parse("[bar]\njoined = [['status', 'nonsense', 'ai'], ['ai', 'pill'], 7]").bar;
+        assert_eq!(c.joined, [[Status, Ai]]);
+    }
+    #[test]
+    fn meters_with_one_place_join_as_one() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\nmeters = 'together'\nleft = ['cpu']\norder = ['pill', 'memory', 'status', 'apps', 'network']").bar;
+        b.join(Memory, Status, Some(Status));
+        assert_eq!((&b.left[..], &b.order[..]), (&[][..], &[Pill, Status, Cpu, Memory, Network, Apps][..]));
+        assert_eq!(b.piece(Status), [Status, Cpu, Memory, Network]);
+        b.join(Apps, Status, Some(Cpu));
+        assert_eq!(b.order, [Pill, Status, Cpu, Memory, Network, Apps]);
+        b.take_apart(Memory);
+        assert_eq!((&b.order[..], b.piece(Status)), (&[Pill, Status, Apps, Cpu, Memory, Network][..], vec![Status, Apps]));
     }
     #[test]
     fn meters_that_share_an_island_stay_together() {

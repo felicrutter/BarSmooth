@@ -392,6 +392,11 @@ one of them at most). `core/layout.rs` places them.
 - A panel that grows out of an island at an end opens towards the middle, and moves only those it touches.
 - A dragged island goes to the place that would be closest to where it is held (`drop_at`). That is worked out from the pointer alone, not from what the
   bar looks like in the meantime, or a wide island would jump to and fro.
+- Let go over another island, a dragged one becomes one piece with it (`bar.joined`): no gap between them, and one glass under both. A line around
+  the other one says so before. That place begins just before the other one would make way, and between two islands there is always one where it
+  goes between them (`over`). Further from the bar than `PULLED_OUT` it joins nothing.
+- A piece is dragged as a whole and nothing else gets into the middle of it. Held for a moment first (`TAKE_APART`), an island comes out of it.
+- An island of a piece that opens as a panel stands alone meanwhile. The pill of an upright bar lies across it, so it is always on its own there.
 - Out in a corner of the screen a click means the island next to it.
 
 ## An upright bar
@@ -607,7 +612,7 @@ of a service known for video calls (`core/ics.rs`): a calendar may come from a s
 One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
 five next to a game. Hidden, it holds nothing open.
 
-"All together" is a form of the meters, not a way to group islands. `Bar::sharing` says which meters an island stands for on a screen, and everything
+"All together" is a form of the meters and has nothing to do with islands that are one piece. `Bar::sharing` says which meters an island stands for on a screen, and everything
 that has to know asks there. The first of them that is on that screen gives the island its place, and `Bar::islands_on` leaves out the others. When it
 is dragged, or one of them is put into another row, all of them go there, or the next one would keep the island where it was. Their panel shows the parts
 of the separate panels in up to three columns and scrolls where the screen is too low. The lists of programs in it come from one look at the processes.

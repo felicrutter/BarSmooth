@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
 use crate::layout::GAP;
-use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, Cargo, Onto, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
@@ -16,7 +16,7 @@ use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
-use smooth_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use smooth_core::layout::{drop_at, drop_index, move_item, over, Item, Seat};
 use smooth_core::start::{Drag, Target, Tile};
 use smooth_core::{rect, Rect};
 use smooth_platform::{apps, audio, clipboard, keys, util, wins};
@@ -119,6 +119,10 @@ const APP_DRAG: f32 = 5.0;
 /// How long an app rests on another one before the folder of the two shows.
 const GROUP_DELAY: u64 = 220;
 const ISLAND_DRAG: f32 = 9.0;
+/// From when on a drag takes one island out of its piece, and not all of it along.
+const TAKE_APART: Duration = Duration::from_millis(280);
+/// So far from the bar, in units of the interface, a dragged island joins no other.
+const PULLED_OUT: f32 = 36.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -660,6 +664,7 @@ impl App {
             return self.let_go();
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
+        self.pressed_at = Instant::now();
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.tray_hover.end();
@@ -889,9 +894,12 @@ impl App {
                     }
                 }
             }
-            Grab::Island(..) => {
+            Grab::Island(i, _) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+                if let Some(o) = self.shown.onto.take() {
+                    self.set(|c| c.bar.join(i, o.to, o.after));
+                }
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
@@ -929,7 +937,7 @@ impl App {
                 }
             }
             Grab::Island(..) => {
-                self.shown.held = None;
+                (self.shown.held, self.shown.onto) = (None, None);
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -1098,30 +1106,60 @@ impl App {
             self.close(false);
         }
         self.grab = Grab::Island(i, grip);
+        if self.pressed_at.elapsed() >= TAKE_APART && self.screens[n].piece(i).len() > 1 {
+            self.set(|c| c.bar.take_apart(i));
+        }
         self.drag_island(n, i, x - grip);
     }
-    /// The island is held with its middle at `x`, and the others make room where it would go.
+    /// The island is held with its middle at `x`, and the others make room where it would go. Over one of them it waits to
+    /// become one piece with it.
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
-        let item = |i: Island, r: Rect| match i {
-            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+        let long = |i: Island, r: Rect| match i {
+            Island::Pill if s.edge.upright() => crate::views::bar::pill_slot(&self.st, &self.gfx.shared),
             // The others are where they are because of the place it has, not because of what it says.
-            Island::Pill if self.shown.held.as_ref().is_none_or(|h| h.1 != i) => Item { kind: i, w: crate::views::bar::pill_kept(&self.st, s.ctx).unwrap_or(0.0).max(r.w) },
-            _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
+            Island::Pill if self.shown.held.as_ref().is_none_or(|h| h.1 != i) => crate::views::bar::pill_kept(&self.st, s.ctx).unwrap_or(0.0).max(r.w),
+            _ => s.edge.turn((r.w, r.h)).0,
         };
-        let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
-        // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
-        let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
-        let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
-        let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
-        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance, bar.packed);
+        let mirrored = crate::layout::mirrored(&self.st);
+        let from = |at: f32, len: f32| if mirrored { whole - at - len } else { at };
+        // Each piece counts as one, by the last island in it. What has found no room on this screen keeps its place next to the
+        // others.
+        let all: Vec<_> = s.bar.iter().map(|b| (b.0, b.1.rect)).collect();
+        let pieces = crate::layout::pieces(&self.st, &all, None);
+        let blocks: Vec<Vec<_>> = all.chunk_by(|a, b| pieces.iter().any(|p| p.0.contains(&a.0) && p.0.contains(&b.0))).map(<[_]>::to_vec).collect();
+        let Some(own) = blocks.iter().position(|b| b.iter().any(|k| k.0 == i)) else { return };
+        let item = |b: &Vec<(Island, Rect)>| Item { kind: b[b.len() - 1].0, w: b.iter().map(|k| long(k.0, k.1)).sum(), tight: false };
+        let seat = |b: &Vec<(Island, Rect)>| b.iter().map(|k| s.seat(k.1)).map(|k| (from(k.at, k.len), from(k.at, k.len) + k.len)).fold((f32::MAX, f32::MIN), |a, k| (a.0.min(k.0), a.1.max(k.1)));
+        let held = item(&blocks[own]);
+        // The middle of all that is carried.
+        let x = blocks[own].iter().find(|k| k.0 == i).map_or(x, |k| {
+            let (all, one) = (seat(&blocks[own]), s.seat(k.1));
+            from(x, 0.0) + (all.0 + all.1) / 2.0 - from(one.middle(), 0.0)
+        });
+        let others: Vec<_> = blocks.iter().enumerate().filter(|b| b.0 != own).map(|b| b.1).collect();
+        let near = s.off_edge(self.last) as f32 <= (crate::layout::strip(&self.st) + PULLED_OUT) * s.scale;
+        let seats: Vec<_> = others.iter().map(|b| seat(b)).collect();
+        let onto = over(&seats, own, seat(&blocks[own]).1 - seat(&blocks[own]).0, x, GAP).filter(|_| near).map(|k| {
+            // Before or behind each part, by which side of it the pointer is on.
+            let after = others[k].iter().rfind(|p| from(s.seat(p.1).middle(), 0.0) < x).map(|p| p.0);
+            Onto { to: others[k][0].0, after }
+        });
+        self.shown.onto = onto;
+        if onto.is_some() {
+            return;
+        }
+        let row = |b: &Vec<(Island, Rect)>| Bar::ZONES.iter().position(|z| bar.zone(b[0].0) == Some(*z));
+        let rows = [0, 1, 2].map(|z| others.iter().filter(|b| row(b) == Some(z)).map(|b| item(b)).collect::<Vec<_>>());
+        let Some(z) = row(&blocks[own]) else { return };
+        let now = (z, blocks[..own].iter().filter(|b| row(b) == Some(z)).count());
+        let to = drop_at([&rows[0], &rows[1], &rows[2]], held, x, now, whole, GAP, bar.distance, bar.packed);
         if to != now {
-            let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
+            let after = to.1.checked_sub(1).map(|k| rows[to.0][k].kind);
             self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
         }
     }

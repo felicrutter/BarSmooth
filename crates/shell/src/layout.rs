@@ -63,6 +63,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
                 Island::Pill => kept.unwrap_or(pill),
                 i => long(*ctx, *i),
             },
+            tight: false,
         })
         .collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -93,14 +94,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = long(*ctx, Island::Apps);
     }
+    for n in 1..items.len() {
+        items[n].tight = one_piece(st, items[n - 1].kind, items[n].kind);
+    }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin, bar.packed);
     if kept.is_some() {
+        if let Some(n) = placed.iter().position(|p| p.kind == Island::Pill) {
+            // It stays at its end, and the free part of its place is towards the middle, before what is one piece with it.
+            let free = placed[n].w - if away { 0.0 } else { pill };
+            if zone(st, Island::Pill) == Some(Zone::Right) {
+                let first = (1..=n).rev().find(|k| !placed[*k].tight).unwrap_or(0);
+                placed[first..=n].iter_mut().for_each(|p| p.x += free);
+            } else {
+                placed[n + 1..].iter_mut().take_while(|p| p.tight).for_each(|p| p.x -= free);
+            }
+            placed[n].w = pill;
+        }
         placed.retain(|p| p.kind != Island::Pill || !away);
-        for p in placed.iter_mut().filter(|p| p.kind == Island::Pill) {
-            // It stays at its end, and the free part of its place is towards the middle.
-            p.x += if zone(st, Island::Pill) == Some(Zone::Right) { p.w - pill } else { 0.0 };
-            p.w = pill;
+        for n in 0..placed.len() {
+            placed[n].tight = n > 0 && one_piece(st, placed[n - 1].kind, placed[n].kind);
         }
     }
     if let Some((i, s)) = grown {
@@ -136,6 +149,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         out.iter_mut().for_each(|p| p.1 = p.1.mirror(ctx.w));
     }
     out
+}
+/// Whether two neighbours are one piece. The pill of an upright bar lies across it, so it is always on its own there.
+fn one_piece(st: &State, a: Island, b: Island) -> bool {
+    st.cfg.bar.together(a, b) && !(st.cfg.bar.edge.upright() && (a == Island::Pill || b == Island::Pill))
+}
+/// The pieces that several islands of a screen make up, and where they are. `open`: one that is a panel now and stands alone.
+pub fn pieces(st: &State, places: &[(Island, Rect)], open: Option<Island>) -> Vec<(Vec<Island>, Rect)> {
+    let alone = |i: Island| Some(i) == open;
+    let runs = places.chunk_by(|a, b| !alone(a.0) && !alone(b.0) && one_piece(st, a.0, b.0)).filter(|r| r.len() > 1);
+    runs.map(|r| (r.iter().map(|p| p.0).collect(), r[1..].iter().fold(r[0].1, |all, p| around(all, p.1)))).collect()
+}
+/// The smallest place that has both in it.
+pub fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 /// Whether the pill tells something next to an upright bar that has no place for it at rest.
 fn tells_beside(st: &State, monitor: isize) -> bool {
@@ -216,7 +244,10 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     // From where the row begins, and back again.
     let from = |x: f32, w: f32| if mirrored(st) { ctx.w - x - w } else { x };
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
-    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(st, *k) == zone(st, i) { dx } else { 0.0 }, w: r.w }).collect();
+    let mut row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(st, *k) == zone(st, i) { dx } else { 0.0 }, w: r.w, tight: false }).collect();
+    for n in 1..row.len() {
+        row[n].tight = one_piece(st, row[n - 1].kind, row[n].kind);
+    }
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
@@ -571,6 +602,54 @@ mod tests {
                         assert!((pill(&v) - pill(&rest)).abs() <= 1.0, "{i:?} moves the pill: {v:?}");
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn what_is_one_piece_lies_without_a_gap_on_every_edge() {
+        use Island::*;
+        let sh = shared();
+        for (w, h) in [(2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
+            for (edge, language) in Edge::ALL.iter().flat_map(|e| [(*e, "en"), (*e, "ar")]) {
+                let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language, accent: None };
+                let (mut ctx, mut st) = (screen(w, h).0, State::new(Default::default(), look));
+                spread(&mut st);
+                st.cfg.bar.edge = edge;
+                // Few enough for all of it to find room.
+                st.tasks.truncate(4);
+                (st.cfg.bar.order, st.cfg.bar.left, st.cfg.bar.right) = (vec![Apps, Status], vec![], vec![Memory, Pill, ShowDesktop]);
+                let apart = islands(&st, &sh, &mut ctx, None);
+                assert!(pieces(&st, &apart, None).is_empty());
+                st.cfg.bar.join(Status, Apps, Some(Apps));
+                st.cfg.bar.join(Memory, Pill, None);
+                let v = islands(&st, &sh, &mut ctx, None);
+                let place = |v: &[(Island, Rect)], i| edge.seat((w, h), v.iter().find(|p| p.0 == i).unwrap().1);
+                let space = |v: &[(Island, Rect)], a, b| {
+                    let (a, b) = (place(v, a), place(v, b));
+                    (b.at - a.end()).max(a.at - b.end())
+                };
+                assert!(space(&v, Apps, Status).abs() < 0.01, "{edge:?} {language}: {v:?}");
+                let all = pieces(&st, &v, None);
+                // The pill of an upright bar lies across it and stays on its own.
+                assert_eq!(all.len(), if edge.upright() { 1 } else { 2 }, "{edge:?} {language}: {v:?}");
+                assert!(all.iter().all(|(of, r)| v.iter().filter(|p| of.contains(&p.0)).all(|p| around(*r, p.1) == *r)));
+                // Whatever the pill says, it touches what is one piece with it.
+                st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                let told = islands(&st, &sh, &mut ctx, None);
+                if !edge.upright() {
+                    assert!(space(&v, Memory, Pill).abs() < 0.01 && space(&told, Memory, Pill).abs() < 0.01, "{edge:?} {language}: {told:?}");
+                }
+                assert_eq!((place(&told, Apps), place(&told, ShowDesktop)), (place(&v, Apps), place(&v, ShowDesktop)));
+                st.volume_until = None;
+                if edge.upright() {
+                    // Panels open beside it.
+                    continue;
+                }
+                // A panel stands alone, and the piece is whole again after it.
+                let open = islands(&st, &sh, &mut ctx, Some((Status, (384.0, 500.0))));
+                assert!(space(&open, Apps, Status) >= GAP - 0.01, "{edge:?} {language}: {open:?}");
+                assert!(pieces(&st, &open, Some(Status)).iter().all(|p| !p.0.contains(&Status)));
+                assert_eq!(islands(&st, &sh, &mut ctx, None), v);
             }
         }
     }

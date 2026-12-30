@@ -84,6 +84,8 @@ pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<S
 pub struct Item<K> {
     pub kind: K,
     pub w: f32,
+    /// It is one piece with the one before it in its row.
+    pub tight: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,14 +93,26 @@ pub struct Placed<K> {
     pub kind: K,
     pub x: f32,
     pub w: f32,
+    pub tight: bool,
+}
+
+impl<K> Placed<K> {
+    fn space(&self, gap: f32) -> f32 {
+        if self.tight {
+            0.0
+        } else {
+            gap
+        }
+    }
 }
 
 /// The three rows of a bar, from left to right: one at each end, and one in the middle of the screen, which steps aside
 /// only when one of the others needs the room. When nothing helps, or if they are to be `packed`, they are one long row in the
 /// middle of the screen, and never lie on each other.
 pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32, packed: bool) -> Vec<Placed<K>> {
-    // Each with the gap behind it.
-    let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + gap).sum::<f32>());
+    // Each with the gap before it.
+    let space = |i: &Item<K>| if i.tight { 0.0 } else { gap };
+    let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + space(i)).sum::<f32>());
     let centred = |w: f32| ((width - w + gap) / 2.0).round();
     let (from, to) = (margin + left, (width - margin + gap - right).floor());
     let starts = if !packed && from + middle <= to {
@@ -109,9 +123,10 @@ pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32, 
     };
     let mut out = Vec::with_capacity(parts.iter().map(|p| p.len()).sum());
     for (v, mut x) in parts.into_iter().zip(starts) {
-        for i in v {
-            out.push(Placed { kind: i.kind, x, w: i.w });
-            x += i.w + gap;
+        for (n, i) in v.iter().enumerate() {
+            x += if n > 0 { space(i) } else { 0.0 };
+            out.push(Placed { kind: i.kind, x, w: i.w, tight: i.tight });
+            x += i.w;
         }
     }
     out
@@ -152,27 +167,46 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
 }
 
 /// One island of a bar is somewhere else now, or larger, and the others give way as far as it touches them.
+/// What was one piece with it is so no longer.
 pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], new: Placed<K>, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == new.kind) else { return row.to_vec() };
-    let mut out = vec![new];
-    let mut x = new.x;
+    let mut out = vec![Placed { tight: false, ..new }];
+    let (mut x, mut space) = (new.x, gap);
     for p in row[..at].iter().rev() {
-        x = (x - gap - p.w).min(p.x);
+        x = (x - space - p.w).min(p.x);
         if x < margin {
             break;
         }
         out.insert(0, Placed { x, ..*p });
+        space = p.space(gap);
     }
-    let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
-        x = x.max(p.x);
+    let mut x = new.x + new.w;
+    for (n, p) in row[at + 1..].iter().enumerate() {
+        let tight = p.tight && n > 0;
+        x = (x + if tight { 0.0 } else { gap }).max(p.x);
         if x + p.w > width - margin {
             break;
         }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
+        out.push(Placed { x, tight, ..*p });
+        x += p.w;
     }
     out
+}
+
+/// Which of the others a dragged island of length `w` is held over, with its middle at `x`, so that letting go makes one piece of
+/// both. `others` say where they begin and end, and `before` how many of them come before its place. It begins just before
+/// the other one would make way, and ends early enough to leave a place between that one and the next.
+pub fn over(others: &[(f32, f32)], before: usize, w: f32, x: f32, gap: f32) -> Option<usize> {
+    let small = |(a, b): (f32, f32)| w.min(b - a);
+    let begins = |o: (f32, f32)| o.0 + 0.35 * small(o) - w / 2.0;
+    (0..others.len()).find(|n| {
+        // Seen in the direction in which it was moved.
+        let (behind, turned) = (*n >= before, |(a, b): (f32, f32)| (-b, -a));
+        let (o, next, x) = if behind { (others[*n], others.get(n + 1).copied(), x) } else { (turned(others[*n]), n.checked_sub(1).map(|k| turned(others[k])), -x) };
+        let ends = (o.1 - w / 2.0).max((o.0 + o.1) / 2.0) + 0.2 * small(o);
+        let ends = next.map_or(ends, |k| ends.min(begins(k) - 2.0 * gap));
+        (begins(o)..=ends).contains(&x)
+    })
 }
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
@@ -339,7 +373,57 @@ mod tests {
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
     }
     fn it(k: char, w: f32) -> Item<char> {
-        Item { kind: k, w }
+        Item { kind: k, w, tight: false }
+    }
+    #[test]
+    fn what_is_one_piece_has_no_gaps() {
+        let join = |i: Item<char>| Item { tight: true, ..i };
+        let items = [it('a', 100.0), join(it('b', 50.0)), join(it('c', 60.0)), it('d', 40.0)];
+        let p = row(&items, 1000.0);
+        assert_eq!([p[1].x - p[0].x, p[2].x - p[1].x, p[3].x - p[2].x], [100.0, 50.0, 68.0]);
+        assert_eq!(p[0].x, ((1000.0 - 258.0) / 2.0f32).round());
+        // One of them opens: it stands alone, and those that are left stay together.
+        let q = grow(&p, 'a', 400.0, 1.0, 1000.0, 8.0, 8.0);
+        assert_eq!([q[1].x - q[0].x, q[2].x - q[1].x], [408.0, 50.0]);
+        let q = grow(&p, 'd', 500.0, 1.0, 1000.0, 8.0, 8.0);
+        let d = q.iter().position(|p| p.kind == 'd').unwrap();
+        assert_eq!((q[d].x - q[d - 1].x, q[d - 1].x - q[d - 2].x), (68.0, 50.0));
+    }
+    #[test]
+    fn a_dragged_island_is_over_another_or_between_them() {
+        for (w, m) in [(100.0, 100.0), (52.0, 52.0), (150.0, 52.0), (52.0, 600.0), (314.0, 40.0), (40.0, 40.0)] {
+            // The held one comes first, two others of the same length after it.
+            let at = 8.0 + w / 2.0;
+            let first = (8.0 + w + 8.0, 8.0 + w + 8.0 + m);
+            let others = [first, (first.1 + 8.0, first.1 + 8.0 + m)];
+            let all = [it('a', m), it('b', m)];
+            assert_eq!(over(&others, 0, w, at, 8.0), None, "{w} {m}: it lies in its place");
+            let (mut x, mut seen, mut free) = (at, false, false);
+            while x < others[1].1 {
+                let to = drop_at([&all, &[], &[]], it('h', w), x, (0, 0), 4000.0, 8.0, 8.0, false).1;
+                match over(&others, 0, w, x, 8.0) {
+                    Some(0) => seen = true,
+                    Some(_) => break,
+                    None if seen => {
+                        assert!(to >= 1, "{w} {m} {x}: it has passed the first one");
+                        free |= to == 1;
+                    }
+                    None => assert_eq!(to, 0, "{w} {m} {x}: nobody makes way before one can join"),
+                }
+                x += 1.0;
+            }
+            assert!(seen && free, "{w} {m}: over it {seen}, between {free}");
+            // The other way round it is the same.
+            let back = others.map(|(a, b)| (-b, -a));
+            let back = [back[1], back[0]];
+            for k in 0..(first.1 as i32) {
+                let (a, b) = (over(&others, 0, w, k as f32, 8.0), over(&back, 2, w, -k as f32, 8.0));
+                assert_eq!(a.map(|n| 1 - n), b);
+            }
+        }
+        // Dropped right on the last one.
+        assert_eq!(over(&[(208.0, 260.0)], 0, 150.0, 234.0, 8.0), Some(0));
+        assert_eq!(over(&[], 0, 150.0, 234.0, 8.0), None);
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
@@ -456,7 +540,7 @@ mod tests {
     fn what_grows_stays_on_the_screen() {
         let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0);
         let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0);
-        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
+        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0, tight: false });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(names(&p), "spa", "the outermost gives way");
     }

@@ -326,6 +326,8 @@ pub struct App {
     pub steps: smooth_core::wheel::Steps,
     /// The window the wheel went to last, and when.
     pub flipped: Option<(isize, Instant)>,
+    /// When a button of the mouse went down on our glass.
+    pub pressed_at: Instant,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -528,6 +530,7 @@ impl App {
             turned: 0,
             steps: Default::default(),
             flipped: None,
+            pressed_at: Instant::now(),
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
