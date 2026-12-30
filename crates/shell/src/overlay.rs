@@ -611,6 +611,9 @@ impl Overlay {
             let p = match old.iter().position(|p| p.glass.visible() && p.of.iter().any(|i| of.contains(i))) {
                 Some(n) => {
                     let mut p = old.remove(n);
+                    if p.of != of || of == held {
+                        self.lay_down(&p, motion)?;
+                    }
                     p.glass.move_to(shape, moves(&p, r))?;
                     (p.of, p.rect) = (of, r);
                     p
@@ -636,6 +639,7 @@ impl Overlay {
         }
         // Those that came apart. They are taken away once nothing can be seen of them.
         for mut p in old {
+            self.lay_down(&p, motion)?;
             p.of.clear();
             if p.glass.visible() {
                 p.glass.fade_out(motion.popover())?;
@@ -649,6 +653,11 @@ impl Overlay {
             all.InsertAtBottom(&b.root)?;
         }
         Ok(())
+    }
+    /// What rose together lies down again, or a part that leaves would stay up.
+    fn lay_down(&self, p: &Piece, motion: Motion) -> Result<()> {
+        let mut all = self.bar.iter().filter(|b| p.of.contains(&b.0)).map(|b| &b.1.glass).chain([&p.glass]);
+        all.try_for_each(|g| g.lift((0.0, 0.0), motion.feedback()))
     }
     /// Show what a dragged island is about to join.
     fn mark(&mut self, st: &State, motion: Motion, onto: Option<Island>) -> Result<()> {
@@ -1531,11 +1540,17 @@ impl Overlay {
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
     }
-    /// An island rises to meet the pointer.
+    /// An island rises to meet the pointer, and what is one piece with it rises along. The apps never do.
     pub fn lift(&self, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let by = if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 };
-        let _ = s.glass.lift(self.edge.inward(by), motion.follow());
+        let of = self.piece(i);
+        if of.contains(&Island::Apps) || up && self.surface(Slot::Bar(i)).is_none_or(|s| !matches!(s.what, What::Island(_))) {
+            return;
+        }
+        let by = self.edge.inward(if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 });
+        let shared = self.pieces.iter().filter(|p| p.of.contains(&i)).map(|p| &p.glass);
+        for g in self.bar.iter().filter(|b| of.contains(&b.0)).map(|b| &b.1.glass).chain(shared) {
+            let _ = g.lift(by, motion.follow());
+        }
     }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {
