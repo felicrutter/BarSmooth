@@ -7,6 +7,7 @@ pub mod bluetooth;
 pub mod bubble;
 pub mod calc;
 pub mod calendars;
+pub mod cards;
 pub mod codes;
 pub mod config;
 pub mod copilot;
