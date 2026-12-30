@@ -101,15 +101,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut placed = rows([&left, &middle, &right], width, GAP, margin, bar.packed);
     if kept.is_some() {
         if let Some(n) = placed.iter().position(|p| p.kind == Island::Pill) {
-            // It stays at its end, and the free part of its place is towards the middle, before what is one piece with it.
-            let free = placed[n].w - if away { 0.0 } else { pill };
-            if zone(st, Island::Pill) == Some(Zone::Right) {
-                let first = (1..=n).rev().find(|k| !placed[*k].tight).unwrap_or(0);
-                placed[first..=n].iter_mut().for_each(|p| p.x += free);
-            } else {
-                placed[n + 1..].iter_mut().take_while(|p| p.tight).for_each(|p| p.x -= free);
+            // It stays at its end, and the free part of its place is towards the middle, or away from what is one piece with it.
+            // Between two of them it takes all of its place. Whatever it says, nobody else moves.
+            let (before, after) = (placed[n].tight, placed.get(n + 1).is_some_and(|p| p.tight));
+            if !(before && after) {
+                let at_the_end = if zone(st, Island::Pill) == Some(Zone::Right) { !before } else { after };
+                placed[n].x += if at_the_end { placed[n].w - pill } else { 0.0 };
+                placed[n].w = pill;
             }
-            placed[n].w = pill;
         }
         placed.retain(|p| p.kind != Island::Pill || !away);
         for n in 0..placed.len() {
@@ -650,6 +649,36 @@ mod tests {
                 assert!(space(&open, Apps, Status) >= GAP - 0.01, "{edge:?} {language}: {open:?}");
                 assert!(pieces(&st, &open, Some(Status)).iter().all(|p| !p.0.contains(&Status)));
                 assert_eq!(islands(&st, &sh, &mut ctx, None), v);
+            }
+        }
+    }
+    #[test]
+    fn what_is_one_piece_with_a_pill_at_an_end_stays_where_it_is() {
+        use Island::*;
+        let sh = shared();
+        for language in ["en", "ar"] {
+            for end in [Zone::Left, Zone::Right] {
+                for row in [vec![Memory, Pill], vec![Pill, Memory], vec![Memory, Pill, Cpu]] {
+                    for at_rest in [AtRest::Greeting, AtRest::Nothing] {
+                        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language, accent: None };
+                        let (mut ctx, mut st) = (screen(2560.0, 1440.0).0, State::new(Default::default(), look));
+                        st.cfg.pill.at_rest = at_rest;
+                        st.cfg.bar.order = vec![Apps, Status];
+                        (st.cfg.bar.left, st.cfg.bar.right) = if end == Zone::Left { (row.clone(), vec![]) } else { (vec![], row.clone()) };
+                        st.cfg.bar.joined = vec![row.clone()];
+                        let rest = islands(&st, &sh, &mut ctx, None);
+                        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                        let told = islands(&st, &sh, &mut ctx, None);
+                        let others = |v: &[(Island, Rect)]| v.iter().filter(|p| p.0 != Pill).copied().collect::<Vec<_>>();
+                        assert_eq!(others(&told), others(&rest), "{language} {end:?} {row:?}");
+                        for v in [&rest, &told] {
+                            let Some(pill) = v.iter().find(|p| p.0 == Pill) else { continue };
+                            for o in v.iter().filter(|p| matches!(p.0, Memory | Cpu)) {
+                                assert!((o.1.right() - pill.1.x).abs() < 0.01 || (pill.1.right() - o.1.x).abs() < 0.01, "{language} {end:?} {row:?}: {v:?}");
+                            }
+                        }
+                    }
+                }
             }
         }
     }

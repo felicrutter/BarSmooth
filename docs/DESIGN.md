@@ -397,6 +397,7 @@ one of them at most). `core/layout.rs` places them.
   goes between them (`over`). Further from the bar than `PULLED_OUT` it joins nothing.
 - A piece is dragged as a whole and nothing else gets into the middle of it. Held for a moment first (`TAKE_APART`), an island comes out of it.
 - An island of a piece that opens as a panel stands alone meanwhile. The pill of an upright bar lies across it, so it is always on its own there.
+- A pill at an end that is one piece with something grows and shrinks on its free side, and with something on both sides it fills its place.
 - Out in a corner of the screen a click means the island next to it.
 
 ## An upright bar

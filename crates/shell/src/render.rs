@@ -169,6 +169,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.join(Island::Cpu, Island::Memory, Some(Island::Memory));
             return Some(vec![]);
         }
+        "bar-joined-pill" => {
+            // A pill at an end that has something on both sides.
+            (st.cfg.bar.order, st.cfg.bar.right) = (vec![Island::Apps, Island::Status], vec![Island::Cpu, Island::Pill, Island::Memory]);
+            st.cfg.bar.joined = vec![st.cfg.bar.right.clone()];
+            return Some(vec![]);
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
