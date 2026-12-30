@@ -51,11 +51,25 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         Island::Pill if edge.upright() => bar::pill_slot(st, sh),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
+    // At an end of the bar the pill has a place of one size. It grows and shrinks in there, and is out of sight in there too.
+    let pill = long(*ctx, Island::Pill);
+    let kept = bar::pill_kept(st, *ctx).map(|w| w.max(pill));
+    let mut items: Vec<_> = order
+        .iter()
+        .map(|i| Item {
+            kind: *i,
+            w: match i {
+                Island::Apps => 0.0,
+                Island::Pill => kept.unwrap_or(pill),
+                i => long(*ctx, *i),
+            },
+        })
+        .collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| !matches!(i.kind, Island::Tray | Island::Plugin(_)) || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
-    if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
+    let away = (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor);
+    if away && kept.is_none() {
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
@@ -81,6 +95,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin, bar.packed);
+    if kept.is_some() {
+        placed.retain(|p| p.kind != Island::Pill || !away);
+        for p in placed.iter_mut().filter(|p| p.kind == Island::Pill) {
+            // It stays at its end, and the free part of its place is towards the middle.
+            p.x += if zone(st, Island::Pill) == Some(Zone::Right) { p.w - pill } else { 0.0 };
+            p.w = pill;
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match zone(st, i) {
@@ -727,6 +749,79 @@ mod tests {
                     st.no_place.set(Some(ctx.monitor));
                     let kept = islands(&st, &sh, &mut ctx, None);
                     assert_eq!((others(&kept), pill(&kept).w), (others(&rest), bar::PILL_H));
+                }
+            }
+        }
+    }
+    #[test]
+    fn what_a_pill_at_an_end_tells_moves_nobody() {
+        use crate::state::{To, Toast};
+        let sh = shared();
+        let long = "A title that is far too long to be shown as a whole on any bar ".repeat(3);
+        let song = |title: &str| smooth_platform::media::Track {
+            app: String::new(),
+            title: title.into(),
+            artist: title.into(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            at: std::time::Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: false,
+            source: None,
+            sources: 1,
+        };
+        for w in [2560.0, 2048.0, 1920.0, 1536.0, 1366.0] {
+            for (end, order) in [(Zone::Left, vec![Island::Pill]), (Zone::Right, vec![Island::Pill, Island::ShowDesktop])] {
+                for at_rest in [AtRest::Greeting, AtRest::Nothing] {
+                    let (mut ctx, mut st) = screen(w, 1080.0);
+                    st.cfg.pill.at_rest = at_rest;
+                    st.cfg.bar.order = vec![Island::Apps, Island::Status];
+                    (st.cfg.bar.left, st.cfg.bar.right) = if end == Zone::Left { (order.clone(), vec![]) } else { (vec![], order.clone()) };
+                    // More programs than fit, so there is no room to spare.
+                    st.tasks = (0..60).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+                    let mut row = |st: &State| {
+                        let v = islands(st, &sh, &mut ctx, None);
+                        assert!(v.iter().all(|a| v.iter().all(|b| a.0 == b.0 || apart(a.1, b.1))), "{v:?}");
+                        let (pill, others): (Vec<_>, Vec<_>) = v.into_iter().partition(|i| i.0 == Island::Pill);
+                        (pill.first().map(|p| p.1), others, ctx.apps)
+                    };
+                    let (rest, others, apps) = row(&st);
+                    assert_eq!(rest.is_none(), at_rest == AtRest::Nothing);
+                    let mut told = vec![];
+                    let mut tells = |st: &State| {
+                        let (pill, now, n) = row(st);
+                        assert_eq!((now, n), (others.clone(), apps), "{end:?} on {w}");
+                        told.push(pill.unwrap());
+                    };
+                    st.track = Some(song("Hm"));
+                    tells(&st);
+                    st.track = Some(song(&long));
+                    tells(&st);
+                    st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                    tells(&st);
+                    st.volume_until = None;
+                    let note = smooth_platform::notify::Note {
+                        id: 1,
+                        app: "Chat".into(),
+                        aumid: String::new(),
+                        title: long.clone(),
+                        body: long.clone(),
+                        at: 0,
+                        face: None,
+                        click: None,
+                        source: None,
+                        tray: None,
+                        asks: false,
+                    };
+                    st.toast = Some(Toast { note, to: To::Sender, until: std::time::Instant::now() + std::time::Duration::from_secs(60) });
+                    tells(&st);
+                    // It says each of them at the same end, and with a width of its own.
+                    let outer = |r: &Rect| if end == Zone::Left { r.x } else { r.right() };
+                    assert!(told.iter().chain(&rest).all(|r| (outer(r) - outer(&told[0])).abs() < 0.01), "{told:?}");
+                    assert!(told[0].w < told[1].w && told[3].h > told[1].h, "{told:?}");
                 }
             }
         }

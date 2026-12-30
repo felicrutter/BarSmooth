@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.2
+
+Düzeltilen:
+
+- Hap çubuğun bir ucundaysa bildirim gelince veya şarkı değişince ortadaki uygulamalar artık sağa sola kaymaz. Hapa hep aynı
+  genişlikte bir yer ayrılır; sığmayan uzun yazılar kısaltılır.
+
 ## v0.7.1-bar.1
 
 Yeni:

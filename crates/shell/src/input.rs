@@ -1107,6 +1107,8 @@ impl App {
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         let item = |i: Island, r: Rect| match i {
             Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+            // The others are where they are because of the place it has, not because of what it says.
+            Island::Pill if self.shown.held.as_ref().is_none_or(|h| h.1 != i) => Item { kind: i, w: crate::views::bar::pill_kept(&self.st, s.ctx).unwrap_or(0.0).max(r.w) },
             _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };

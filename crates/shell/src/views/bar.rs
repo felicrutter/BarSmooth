@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol, Zone};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -117,6 +117,13 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
+}
+/// What is kept free for the pill at an end of a lying bar, whatever it says, so that the others keep their places. It is as
+/// wide as a song with a long title, and less on a narrow screen. `None` where the pill is one of a row in the middle.
+pub fn pill_kept(st: &State, ctx: Ctx) -> Option<f32> {
+    let bar = &st.cfg.bar;
+    let at_an_end = matches!(bar.zone(Island::Pill), Some(Zone::Left | Zone::Right));
+    (at_an_end && !bar.packed && !bar.edge.upright()).then(|| (ctx.w * 0.2).clamp(240.0, 314.0).floor())
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
@@ -1306,6 +1313,9 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
+    let kept = pill_kept(st, ctx).unwrap_or(f32::INFINITY);
+    // Words give way to what is `beside` them, as far as they can still be read.
+    let fit = |w: f32, beside: f32| w.min((kept - beside).max(60.0).floor());
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
@@ -1325,7 +1335,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(18.0);
                 f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
                 f.gap(9.0);
-                f.add(w.min(WORDS_W), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
+                f.add(fit(w.min(WORDS_W), 55.0), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
                 f.gap(20.0);
             }
         },
@@ -1347,7 +1357,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 _ => plural(n, "agent at work", "agents at work"),
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
-            f.add(w.clamp(60.0, 230.0), |ui, r| {
+            f.add(fit(w.clamp(60.0, 230.0), 65.0), |ui, r| {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
@@ -1395,10 +1405,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = fit(w.clamp(60.0, 210.0), 104.0);
             let Some(keys) = keys else {
                 if singing(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                    f.add(fit(LYRIC.min(ctx.w * 0.16), 104.0), |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
@@ -1481,6 +1491,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let body = n.body.replace('\n', " · ");
             let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
             let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let extra = super::note::extra(f.sh, t);
+            let w = fit(w, 111.0 + if file.is_some() { 30.0 } else { 0.0 } + extra.as_ref().map_or(0.0, |e| e.3 + 6.0));
             f.add(w, |ui, r| {
                 ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
@@ -1491,7 +1503,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
                 });
             }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
+            if let Some((label, name, act, w)) = extra {
                 f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
                 f.gap(6.0);
             }
@@ -1563,11 +1575,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
-            hint(f, g::KEYBOARD, &l.name, "", wide);
+            hint(f, g::KEYBOARD, &l.name, "", wide, kept);
         }
         Pill::Hint => {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
-            hint(f, *glyph, what, how, wide);
+            hint(f, *glyph, what, how, wide, kept);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
@@ -1575,11 +1587,13 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.icon(g::CALENDAR, 15.0, c.accent);
             f.gap(10.0);
             let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
+            let soon = if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() };
+            let call = st.call(start).map(|link| (link, f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 24.0));
+            let w = fit(w, 52.0 + f.wide(&soon, 12.5, 400).ceil() + call.as_ref().map_or(18.0, |c| c.1 + 18.0));
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            if let Some(link) = st.call(start) {
-                let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 24.0;
+            f.text(&soon, 12.5, 400, c.dim);
+            if let Some((link, w)) = call {
                 f.gap(10.0);
                 f.add(w, |ui, r| {
                     ui.button(r.center(w, 28.0), None, tr("Join"), Kind::Primary, Act::Join(link.clone()));
@@ -1721,10 +1735,10 @@ fn lines(f: &mut Flow, time: &str, date: &str) {
 }
 
 /// What has changed, in the middle of the pill.
-fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
+fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32, kept: f32) {
     let c = f.c;
-    let w = f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0;
     let more = if how.is_empty() { 0.0 } else { 9.0 + f.wide(how, 12.5, 400).ceil() };
+    let w = (f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0).min((kept - 63.0 - more).max(60.0).floor());
     let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
     f.gap(16.0 + side);
     f.icon(glyph, 16.0, c.dim);
