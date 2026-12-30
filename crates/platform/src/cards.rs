@@ -52,11 +52,20 @@ pub fn read(path: &str) -> Result<Said> {
     let written = f.metadata()?.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     Ok(Said { bytes: up_to(f, DATA_MAX)?, written })
 }
-/// Tells of every change next to the file of a card. The folder is only looked at if the file could be read there.
-pub fn watch_beside(path: &str, post: impl FnMut() + Send + 'static) -> Option<Watch> {
+/// Tells when the file of a card changes; others may be written all the time next to it. The folder is only looked at if
+/// the file could be read there.
+pub fn watch_beside(path: &str, mut post: impl FnMut() + Send + 'static) -> Option<Watch> {
     let dir = Path::new(path).parent()?;
     on_this_computer(path).ok().filter(|_| dir.is_dir())?;
-    watch(dir, post)
+    let file = path.to_owned();
+    let written = move || on_this_computer(&file).ok().and_then(|()| std::fs::symlink_metadata(&file).ok()?.modified().ok());
+    let mut last = written();
+    watch(dir, move || {
+        let now = written();
+        if now != std::mem::replace(&mut last, now) {
+            post();
+        }
+    })
 }
 
 /// `\\?\C:\` and not `\\?\UNC\`.
@@ -201,6 +210,18 @@ mod tests {
             std::fs::create_dir_all(d.0.join(format!("many-{n}"))).unwrap();
         }
         assert_eq!(all(&d.0).len(), CARDS);
+    }
+    #[test]
+    fn hears_of_its_own_file_only() {
+        let d = Dir::new("beside");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watch = watch_beside(&d.at("a.json"), move || tx.send(()).unwrap_or_default()).unwrap();
+        let pause = std::time::Duration::from_millis(100);
+        let write = |name: &str, n: usize| (0..n).any(|i| std::fs::write(d.at(name), i.to_string()).is_ok() && rx.recv_timeout(pause).is_ok());
+        assert!(write("a.json", 100), "it is new");
+        while rx.recv_timeout(pause).is_ok() {}
+        assert!(!write("b.json", 5), "a neighbour");
+        assert!(write("a.json", 5), "the watch is still there");
     }
     #[test]
     fn hears_of_changes_in_the_folder_of_a_card() {

@@ -1,0 +1,27 @@
+# A temperature from a file that a program or a script of yours writes, such as temperature.json next to this one.
+format = 1
+name = "Temperature"
+icon = "🌡️"
+source = 'C:\Sensors\temperature.json'
+stale_after = 10
+
+[values]
+cpu = "/cpu/now"
+day = "/cpu/day"
+fan = "/fan"
+
+[show]
+text = "{cpu} °C"
+
+[[panel]]
+title = "Processor"
+sub = "{cpu} °C"
+chart = "{day}"
+min = 20
+max = 100
+
+[[panel]]
+title = "Fan"
+sub = "{fan} %"
+chart = "{fan}"
+max = 100

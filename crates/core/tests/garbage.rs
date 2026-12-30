@@ -227,3 +227,25 @@ fn text_fields() {
         let _ = (t.selected(), t.before(b));
     }
 }
+
+#[test]
+fn cards_from_strangers() {
+    let price = include_str!("../../../docs/cards/price/plugin.toml");
+    let ready = include_str!("../../../docs/cards/ready/plugin.toml");
+    let check = |f: cards::Face| {
+        assert!(f.text.is_none_or(|t| t.chars().count() <= cards::TEXT) && f.panel.len() <= cards::ROWS);
+        assert!(f.panel.iter().flat_map(|r| &r.chart).all(|n| (0.0..=1.0).contains(n)));
+        assert!(f.panel.iter().filter_map(|r| r.url.as_deref()).all(|u| u.starts_with("https://example.com/") || u == "https://example.com"));
+    };
+    for (toml, data) in [(price, include_str!("../../../docs/cards/price/fuel.json")), (ready, include_str!("../../../docs/cards/ready/status.json"))] {
+        let card = cards::Card::parse(toml.as_bytes()).unwrap();
+        feed(&[data], |t| card.face(t.as_bytes()).map_or((), check));
+        feed(&[toml], |t| drop(cards::Card::parse(t.as_bytes()).map(|c| c.face(data.as_bytes()))));
+    }
+    feed(&["https://example.com:8443/a?b=c#d"], |t| {
+        if let Some(a) = cards::Address::parse(t) {
+            assert_eq!(cards::Address::parse(a.url()).as_ref(), Some(&a));
+        }
+    });
+    feed(&[r"C:\Users\ada\status.json"], |t| assert!(cards::local_path(t).is_none_or(|p| p.as_bytes()[1..3] == *b":\\" && p.split('\\').all(|part| !matches!(part, "" | "." | "..")))));
+}

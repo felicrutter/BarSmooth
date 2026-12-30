@@ -23,6 +23,8 @@ pub const ROWS: usize = 50;
 const POINTS: usize = 240;
 const VALUES: usize = 64;
 const LINKS: usize = 8;
+/// Characters of all these hosts together: the user has to see every one of them before saying yes.
+const LINKS_LONG: usize = 400;
 /// Characters of a text with places for values, and of an address.
 const TEMPLATE: usize = 400;
 const ADDRESS: usize = 2048;
@@ -344,7 +346,8 @@ impl Card {
             None => vec![],
             Some(v) => {
                 let all = v.as_array().filter(|a| a.len() <= LINKS).ok_or_else(|| key("links"))?;
-                all.iter().map(|h| h.as_str().and_then(host_of)).collect::<Option<Vec<_>>>().ok_or_else(|| key("links"))?
+                let hosts: Option<Vec<_>> = all.iter().map(|h| h.as_str().and_then(host_of)).collect();
+                hosts.filter(|h| h.iter().map(|h| h.len()).sum::<usize>() <= LINKS_LONG).ok_or_else(|| key("links"))?
             }
         };
         let mut values = vec![];
@@ -605,6 +608,19 @@ url = "https://example.com/prices"
         assert_eq!(c.face("\u{FEFF}{\"data\":[{\"price\":0}],\"week\":[1]}".as_bytes()).unwrap().text.as_deref(), Some("0 €"));
     }
     #[test]
+    fn the_examples_work() {
+        let all = [
+            (include_str!("../../../docs/cards/temperature/plugin.toml"), include_str!("../../../docs/cards/temperature/temperature.json"), "54 °C"),
+            (include_str!("../../../docs/cards/price/plugin.toml"), include_str!("../../../docs/cards/price/fuel.json"), "1.89 €"),
+            (include_str!("../../../docs/cards/ready/plugin.toml"), include_str!("../../../docs/cards/ready/status.json"), "62 %"),
+        ];
+        for (toml, data, text) in all {
+            let f = card(toml).face(data.as_bytes()).unwrap();
+            assert_eq!(f.text.as_deref(), Some(text));
+            assert!(!f.panel.is_empty() && f.panel.iter().all(|r| !r.missing && !r.chart.is_empty()));
+        }
+    }
+    #[test]
     fn a_missing_value_is_no_data_and_not_an_empty_text() {
         let c = card(WEB);
         for data in ["{}", r#"{"data":[]}"#, r#"{"data":[{"price":null}]}"#, r#"{"data":[{"price":[1]}]}"#, r#"{"data":[{"price":" \u202e "}]}"#, "[]", "1"] {
@@ -766,6 +782,9 @@ url = "https://example.com/prices"
             assert_eq!(fault(&with(r"C:\a.json", &format!("links = [{links}]"))), key("links"), "{links}");
         }
         assert_eq!(fault(&with(r"C:\a.json", &format!("links = [{}]", "'a.com',".repeat(LINKS + 1)))), key("links"));
+        // Too many to be read before saying yes.
+        let long = format!("'{}.com',", ["a".repeat(60), "b".repeat(60)].join("."));
+        assert_eq!(fault(&with(r"C:\a.json", &format!("links = [{}]", long.repeat(4)))), key("links"));
     }
     #[test]
     fn only_a_full_path_on_a_drive_is_a_file() {

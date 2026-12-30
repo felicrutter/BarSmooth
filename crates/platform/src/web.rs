@@ -52,6 +52,10 @@ pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u
 /// How long the answer to a card may take, and how often a server can send it on.
 const CARD_TIME: Duration = Duration::from_secs(20);
 const CARD_HOPS: usize = 3;
+/// Nothing has left this computer: there was no network, or nobody knows the host.
+pub fn unsent(e: &Error) -> bool {
+    e.code() == HRESULT::from_win32(ERROR_WINHTTP_NAME_NOT_RESOLVED)
+}
 /// What the address of a card says. The user has agreed to one host, so the answer has to come from there, and nothing
 /// goes along with the question: no cookie, no name, no password.
 pub fn card(a: &Address) -> Result<Vec<u8>> {
