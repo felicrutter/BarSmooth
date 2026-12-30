@@ -582,6 +582,7 @@ Break = Pertrauka
 Remind before events = Priminti prieš įvykius
 Join = Prisijungti
 Search = Ieška
+Show web results = Rodyti žiniatinklio rezultatus
 Search the web with = Ieškoti žiniatinklyje su
 Another one = Kita
 Address of the search = Ieškos adresas

@@ -580,6 +580,7 @@ Break = Διάλειμμα
 Remind before events = Υπενθύμιση πριν από συμβάντα
 Join = Συμμετοχή
 Search = Αναζήτηση
+Show web results = Εμφάνιση αποτελεσμάτων από τον ιστό
 Search the web with = Αναζήτηση στον ιστό με
 Another one = Άλλη
 Address of the search = Διεύθυνση της αναζήτησης

@@ -1015,6 +1015,8 @@ pub struct WeatherCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
+    /// Offer to look on the web, and the short words for a site. An address that is typed opens in any case.
+    pub web_results: bool,
     pub engine: Engine,
     /// The address of a search of one's own, with `%s` in it.
     pub own: String,
@@ -1290,6 +1292,7 @@ impl Default for WeatherCfg {
 impl Default for SearchCfg {
     fn default() -> Self {
         Self {
+            web_results: true,
             engine: Engine::Google,
             own: String::new(),
             files: true,

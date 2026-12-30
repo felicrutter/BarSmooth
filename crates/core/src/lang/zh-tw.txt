@@ -580,6 +580,7 @@ Break = 休息
 Remind before events = 活動開始前提醒
 Join = 加入
 Search = 搜尋
+Show web results = 顯示網頁結果
 Search the web with = 網頁搜尋引擎
 Another one = 其他
 Address of the search = 搜尋網址

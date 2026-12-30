@@ -580,6 +580,7 @@ Break = Paus
 Remind before events = Påminn före händelser
 Join = Anslut
 Search = Sök
+Show web results = Visa resultat från webben
 Search the web with = Sök på webben med
 Another one = En annan
 Address of the search = Sökningens adress

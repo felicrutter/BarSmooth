@@ -548,12 +548,12 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if others {
         f.add(28.0, |ui, r| {
             let q = cell(r, edge, 28.0, 32.0);
-            // To where they open.
-            let way = match edge {
-                Edge::Bottom => g::UP,
-                Edge::Top => g::DOWN,
-                Edge::Left => g::RIGHT,
-                Edge::Right => g::LEFT,
+            // To where they open, and back once they are.
+            let way = match (edge, st.tray_open == Some(ctx.monitor)) {
+                (Edge::Bottom, false) | (Edge::Top, true) => g::UP,
+                (Edge::Top, false) | (Edge::Bottom, true) => g::DOWN,
+                (Edge::Left, false) | (Edge::Right, true) => g::RIGHT,
+                (Edge::Right, false) | (Edge::Left, true) => g::LEFT,
             };
             ui.p.icon(way, q, 11.0, ui.c.dim);
             ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));

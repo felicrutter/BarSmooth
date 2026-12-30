@@ -583,6 +583,7 @@ Break = Stanka
 Remind before events = Podsjeti prije događaja
 Join = Pridruži se
 Search = Pretraživanje
+Show web results = Prikaži rezultate s weba
 Search the web with = Pretraži web putem
 Another one = Druga
 Address of the search = Adresa za pretraživanje

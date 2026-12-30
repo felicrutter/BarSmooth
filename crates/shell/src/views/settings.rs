@@ -464,6 +464,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
+            "search.web_results",
             "search.engine",
             "search.files",
             "search.everything",
@@ -1096,12 +1097,15 @@ fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Search"));
-    let name = Engine::KNOWN.iter().find(|k| k.0 == cfg.search.engine).map_or(tr("Another one"), |k| k.1);
-    let widest = Engine::KNOWN.iter().map(|k| k.1).chain([tr("Another one")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
-    l.select(tr("Search the web with"), "", name, widest, Menu::Engine);
-    if cfg.search.engine == Engine::Own {
-        let fits = cfg.search.own.is_empty() || site(&cfg.search.own).is_some();
-        l.field(tr("Address of the search"), if fits { tr("With %s where your words go") } else { tr("This is not an address with %s in it") }, Field::Engine, "https://example.com/?q=%s");
+    l.toggle(tr("Show web results"), "", cfg.search.web_results, |c| c.search.web_results ^= true);
+    if cfg.search.web_results {
+        let name = Engine::KNOWN.iter().find(|k| k.0 == cfg.search.engine).map_or(tr("Another one"), |k| k.1);
+        let widest = Engine::KNOWN.iter().map(|k| k.1).chain([tr("Another one")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Search the web with"), "", name, widest, Menu::Engine);
+        if cfg.search.engine == Engine::Own {
+            let fits = cfg.search.own.is_empty() || site(&cfg.search.own).is_some();
+            l.field(tr("Address of the search"), if fits { tr("With %s where your words go") } else { tr("This is not an address with %s in it") }, Field::Engine, "https://example.com/?q=%s");
+        }
     }
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
@@ -1145,8 +1149,10 @@ fn search(l: &mut List) {
             l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
         }
     }
-    l.section(tr("Good to know"));
-    l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+    if cfg.search.web_results {
+        l.section(tr("Good to know"));
+        l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+    }
 }
 
 fn alerts(l: &mut List) {

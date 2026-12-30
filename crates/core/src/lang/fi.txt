@@ -581,6 +581,7 @@ Break = Tauko
 Remind before events = Muistuta ennen tapahtumia
 Join = Liity
 Search = Haku
+Show web results = Näytä verkkotulokset
 Search the web with = Verkkohaun palvelu
 Another one = Jokin muu
 Address of the search = Haun osoite

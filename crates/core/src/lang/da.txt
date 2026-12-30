@@ -580,6 +580,7 @@ Break = Pause
 Remind before events = Påmind før begivenheder
 Join = Deltag
 Search = Søg
+Show web results = Vis resultater fra nettet
 Search the web with = Søg på nettet med
 Another one = En anden
 Address of the search = Søgningens adresse

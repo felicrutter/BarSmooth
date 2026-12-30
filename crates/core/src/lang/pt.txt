@@ -581,6 +581,7 @@ Break = Pausa
 Remind before events = Lembrar antes dos eventos
 Join = Participar
 Search = Pesquisa
+Show web results = Mostrar resultados da web
 Search the web with = Pesquisar na web com
 Another one = Outro
 Address of the search = Endereço da busca

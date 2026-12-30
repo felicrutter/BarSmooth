@@ -586,6 +586,7 @@ Break = استراحة
 Remind before events = تذكير قبل المواعيد
 Join = انضمام
 Search = بحث
+Show web results = إظهار نتائج الويب
 Search the web with = البحث في الويب باستخدام
 Another one = محرك آخر
 Address of the search = عنوان البحث

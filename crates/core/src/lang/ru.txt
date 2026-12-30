@@ -578,6 +578,7 @@ Break = Перерыв
 Remind before events = Напоминать о событиях заранее
 Join = Подключиться
 Search = Поиск
+Show web results = Показывать результаты из интернета
 Search the web with = Поисковая система
 Another one = Другая
 Address of the search = Адрес поиска

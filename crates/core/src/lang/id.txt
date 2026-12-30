@@ -579,6 +579,7 @@ Break = Istirahat
 Remind before events = Ingatkan sebelum acara
 Join = Gabung
 Search = Cari
+Show web results = Tampilkan hasil web
 Search the web with = Mesin pencari web
 Another one = Lainnya
 Address of the search = Alamat pencarian

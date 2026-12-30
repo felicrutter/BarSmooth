@@ -580,6 +580,7 @@ Break = 休息
 Remind before events = 日程开始前提醒
 Join = 加入
 Search = 搜索
+Show web results = 显示网页结果
 Search the web with = 默认搜索引擎
 Another one = 其他
 Address of the search = 搜索地址

@@ -580,6 +580,7 @@ Break = Paus
 Remind before events = Tuleta enne sündmusi meelde
 Join = Liitu
 Search = Otsing
+Show web results = Näita veebitulemusi
 Search the web with = Veebiotsingu teenus
 Another one = Muu
 Address of the search = Otsingu aadress

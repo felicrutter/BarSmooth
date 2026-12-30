@@ -731,7 +731,12 @@ impl App {
         }
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, mut dirty: u32) {
+        let open = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Tray)).map(|p| p.monitor);
+        if std::mem::replace(&mut self.st.tray_open, open) != open {
+            // The arrow turns around.
+            dirty |= topic::TRAY;
+        }
         let mut failed = std::mem::take(&mut self.unstyled);
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {

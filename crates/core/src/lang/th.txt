@@ -581,6 +581,7 @@ Break = พัก
 Remind before events = เตือนก่อนถึงนัดหมาย
 Join = เข้าร่วม
 Search = ค้นหา
+Show web results = แสดงผลลัพธ์จากเว็บ
 Search the web with = ค้นหาเว็บด้วย
 Another one = อื่น ๆ
 Address of the search = ที่อยู่ของการค้นหา

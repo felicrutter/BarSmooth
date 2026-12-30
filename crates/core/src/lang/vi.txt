@@ -582,6 +582,7 @@ Break = Nghỉ
 Remind before events = Nhắc trước sự kiện
 Join = Tham gia
 Search = Tìm kiếm
+Show web results = Hiện kết quả từ web
 Search the web with = Tìm trên web bằng
 Another one = Công cụ khác
 Address of the search = Địa chỉ tìm kiếm

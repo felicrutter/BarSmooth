@@ -583,6 +583,7 @@ Break = Почивка
 Remind before events = Напомняне преди събития
 Join = Присъединяване
 Search = Търсене
+Show web results = Показване на резултати от мрежата
 Search the web with = Търсене в мрежата с
 Another one = Друга
 Address of the search = Адрес на търсенето

@@ -583,6 +583,7 @@ Break = Pause
 Remind before events = Rappeler avant les événements
 Join = Rejoindre
 Search = Recherche
+Show web results = Afficher les résultats du web
 Search the web with = Moteur de recherche
 Another one = Un autre
 Address of the search = Adresse du moteur

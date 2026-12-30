@@ -158,7 +158,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
-    if let Some((name, url)) = search::shortcut(q) {
+    if let Some((name, url)) = search::shortcut(q).filter(|_| st.cfg.search.web_results) {
         v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     let other = search::other_layout(q);
@@ -234,8 +234,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
-    let (name, url) = st.cfg.search.web(q);
-    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    if st.cfg.search.web_results {
+        let (name, url) = st.cfg.search.web(q);
+        v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    }
     sort(&mut v);
     v
 }
@@ -254,7 +256,8 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    // Without the web a file can be all that was found.
+    if !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -471,8 +474,18 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
-    fn the_web_is_always_an_option() {
-        assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    fn the_web_is_an_option_unless_it_is_switched_off() {
+        let mut st = state();
+        let web = |st: &State, q: &str| results(st, q).iter().any(|h| h.kind == tr("Web"));
+        assert!(results(&st, "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+        assert!(web(&st, "yt lofi"));
+        st.cfg.search.web_results = false;
+        assert!(results(&st, "zzzz").is_empty() && !web(&st, "yt lofi") && !web(&st, "notep"));
+        assert!(web(&st, "rust-lang.org"), "an address is no search");
+        assert_eq!(results(&st, "notep")[0].title, "Notepad");
+        // Files that were found stay when nothing else is.
+        let file = file_hit(&smooth_platform::files::Hit { name: "zzzz.txt".into(), path: r"C:\zzzz.txt".into(), folder: false });
+        assert_eq!(refresh(&st, "zzzz", &[file]).len(), 1);
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

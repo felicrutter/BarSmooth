@@ -582,6 +582,7 @@ Break = Odmor
 Remind before events = Opomni pred dogodki
 Join = Pridruži se
 Search = Iskanje
+Show web results = Prikaži rezultate s spleta
 Search the web with = Išči po spletu z
 Another one = Drug
 Address of the search = Naslov za iskanje

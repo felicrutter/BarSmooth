@@ -586,6 +586,7 @@ Break = استراحت
 Remind before events = یادآوری پیش از رویدادها
 Join = پیوستن
 Search = جستجو
+Show web results = نمایش نتایج وب
 Search the web with = جستجوی وب با
 Another one = یکی دیگر
 Address of the search = نشانی جستجو

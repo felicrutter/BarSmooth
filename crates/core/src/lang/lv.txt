@@ -582,6 +582,7 @@ Break = Pārtraukums
 Remind before events = Atgādināt pirms notikumiem
 Join = Pievienoties
 Search = Meklēšana
+Show web results = Rādīt tīmekļa rezultātus
 Search the web with = Meklēt tīmeklī ar
 Another one = Cita
 Address of the search = Meklēšanas adrese

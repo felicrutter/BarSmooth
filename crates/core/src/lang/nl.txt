@@ -581,6 +581,7 @@ Break = Pauze
 Remind before events = Aan afspraken herinneren
 Join = Deelnemen
 Search = Zoeken
+Show web results = Webresultaten tonen
 Search the web with = Op het web zoeken met
 Another one = Een andere
 Address of the search = Adres van de zoekmachine

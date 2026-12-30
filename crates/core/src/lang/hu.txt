@@ -578,6 +578,7 @@ Break = Szünet
 Remind before events = Emlékeztetés események előtt
 Join = Csatlakozás
 Search = Keresés
+Show web results = Webes találatok megjelenítése
 Search the web with = Webes keresés ezzel:
 Another one = Egy másik
 Address of the search = A kereső címe

@@ -581,6 +581,7 @@ Break = Үзіліс
 Remind before events = Оқиғаларды алдын ала еске салу
 Join = Қосылу
 Search = Іздеу
+Show web results = Интернет нәтижелерін көрсету
 Search the web with = Іздеу жүйесі
 Another one = Басқасы
 Address of the search = Іздеу мекенжайы

@@ -577,6 +577,7 @@ Break = Přestávka
 Remind before events = Připomenout události předem
 Join = Připojit
 Search = Hledání
+Show web results = Zobrazovat výsledky z webu
 Search the web with = Hledat na webu pomocí
 Another one = Jiný
 Address of the search = Adresa vyhledávače

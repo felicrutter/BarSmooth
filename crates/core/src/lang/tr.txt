@@ -581,6 +581,7 @@ Break = Mola
 Remind before events = Etkinliklerden önce anımsat
 Join = Katıl
 Search = Arama
+Show web results = Web sonuçlarını göster
 Search the web with = Web arama motoru
 Another one = Başka bir motor
 Address of the search = Arama adresi

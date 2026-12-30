@@ -584,6 +584,7 @@ Break = Descans
 Remind before events = Recorda els esdeveniments
 Join = Uneix-m'hi
 Search = Cerca
+Show web results = Mostra resultats del web
 Search the web with = Cerca al web amb
 Another one = Un altre
 Address of the search = Adreça de la cerca

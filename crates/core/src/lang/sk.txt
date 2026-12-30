@@ -582,6 +582,7 @@ Break = Prestávka
 Remind before events = Pripomínať udalosti vopred
 Join = Pripojiť sa
 Search = Hľadať
+Show web results = Zobrazovať výsledky z webu
 Search the web with = Na webe hľadať cez
 Another one = Iný
 Address of the search = Adresa vyhľadávača

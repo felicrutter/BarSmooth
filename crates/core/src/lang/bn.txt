@@ -579,6 +579,7 @@ Break = বিরতি
 Remind before events = ইভেন্টের আগে মনে করিয়ে দাও
 Join = যোগ দাও
 Search = সার্চ
+Show web results = ওয়েবের ফলাফল দেখাও
 Search the web with = ওয়েবে খোঁজার ইঞ্জিন
 Another one = অন্য একটি
 Address of the search = সার্চের ঠিকানা

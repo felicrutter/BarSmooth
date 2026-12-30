@@ -581,6 +581,7 @@ Break = Pause
 Remind before events = Påminn før hendelser
 Join = Bli med
 Search = Søk
+Show web results = Vis resultater fra nettet
 Search the web with = Søk på nettet med
 Another one = En annen
 Address of the search = Adressen til søket

@@ -2,6 +2,18 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.5
+
+Yeni:
+
+- Ayarlar › Başlat ve arama › *Web sonuçlarını göster*: kapatılınca aramada web önerisi ve “yt”, “gh” gibi site kısayolları çıkmaz. Yazılan bir
+  adres (ör. `ornek.com`) yine tarayıcıda açılır.
+
+Düzeltilen:
+
+- Gizli tepsi simgeleri okun yerinde değil, çubuğun üstünde açılır. Ok yerinde kalır, açıkken ters döner ve bir daha basınca
+  onları kapatır.
+
 ## v0.7.1-bar.4
 
 Düzeltilen:

@@ -466,6 +466,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 "tray-arrow" => {
                     st.cfg.bar.tray_arrow = true;
+                    st.tray_open = Some(0);
                     What::Widget(Island::Tray)
                 }
                 "tray-quick" => What::Quick(Quick::Main),

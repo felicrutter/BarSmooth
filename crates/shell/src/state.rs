@@ -748,6 +748,8 @@ pub struct State {
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    /// The screen on which what is behind the arrow is open.
+    pub tray_open: Option<isize>,
 
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
@@ -959,6 +961,7 @@ impl State {
             bright: None,
             tray: vec![],
             tray_drag: None,
+            tray_open: None,
             weather: None,
             forecast: 0,
             towns: vec![],

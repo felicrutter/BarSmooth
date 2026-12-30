@@ -580,6 +580,7 @@ Break = 休憩
 Remind before events = 予定の前に知らせる
 Join = 参加
 Search = 検索
+Show web results = Web の結果を表示
 Search the web with = Web 検索に使うサービス
 Another one = その他
 Address of the search = 検索のアドレス

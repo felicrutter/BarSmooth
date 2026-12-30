@@ -578,6 +578,7 @@ Break = Pauză
 Remind before events = Amintește înainte de evenimente
 Join = Participă
 Search = Căutare
+Show web results = Afișează rezultate de pe web
 Search the web with = Caută pe web cu
 Another one = Altul
 Address of the search = Adresa căutării
