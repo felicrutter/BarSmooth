@@ -187,7 +187,7 @@ impl App {
                     self.open(w, Some(at.monitor), Some(at.from))
                 }
             }
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at.monitor, Some(at.monitor)),
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
                     (t.position, t.at) = (to, Instant::now());
@@ -198,20 +198,20 @@ impl App {
             Act::Playing(id) => {
                 let own: Vec<(isize, &str)> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| (w.hwnd, w.title.as_str())).collect();
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
-                self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
+                self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active), Some(at.monitor));
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
-            Act::Admin(id) => self.launch(id, true),
+            Act::Launch(id) => self.launch(id, false, Some(at.monitor)),
+            Act::Admin(id) => self.launch(id, true, Some(at.monitor)),
             Act::Jump(exe, args) => {
                 self.expect();
                 self.close(false);
                 let link = self.link.clone();
                 util::thread("launch", move || tell(&link, util::run(&exe, &args, false), named(&exe)));
             }
-            Act::Document(id, file) => self.open_files(id, vec![file]),
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::Document(id, file) => self.open_files(id, vec![file], Some(at.monitor)),
+            Act::NewWindow(id) => self.launch(id, false, Some(at.monitor)),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -232,7 +232,7 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, false),
+            Act::StartTile(Tile::App(id)) => self.launch(id, false, Some(at.monitor)),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             // A heading is not opened by that.
             Act::StartTile(Tile::Section(_)) => {}
@@ -856,15 +856,16 @@ impl App {
     pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
+    /// A click on an app: start it, bring it forward, put it away, or go to its next window. Its windows on `monitor`
+    /// count; one that is started opens on screen `on`.
+    pub fn app(&mut self, id: &str, monitor: isize, on: Option<isize>) {
         let w = self.windows_of(id, monitor);
         if w.is_empty() {
             let own = self.st.cfg.bar.by_tray.iter().any(|x| x == id);
             let icon = self.st.blinking.get(id).cloned().or_else(|| own.then(|| self.icon_behind(id)).flatten());
             return match icon {
-                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
-                _ => self.launch(id.to_string(), false),
+                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i, on),
+                _ => self.launch(id.to_string(), false, on),
             };
         }
         self.turn_to(id, &w);
@@ -913,19 +914,20 @@ impl App {
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
         match self.st.blinking.get(id).cloned() {
-            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
+            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i, None),
             _ => self.bring_any(id),
         }
     }
     /// The window of it that comes first, or a new one.
     pub fn bring_any(&mut self, id: &str) {
-        self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
+        self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active), None);
     }
     /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
-    /// it, it is started like any other.
-    fn call_back(&mut self, id: &str, i: &tray::Icon) {
+    /// it, it is started like any other. Its window comes to screen `on`.
+    fn call_back(&mut self, id: &str, i: &tray::Icon, on: Option<isize>) {
         let front = wins::foreground();
         self.expect();
+        self.arrive(id, on);
         self.close(false);
         self.starts(id);
         let (x, y) = self.pointer();
@@ -944,16 +946,19 @@ impl App {
         }
         all
     }
-    fn bring(&mut self, id: &str, window: Option<isize>) {
+    /// Bring this window of the app forward, or start the app on screen `on`.
+    fn bring(&mut self, id: &str, window: Option<isize>, on: Option<isize>) {
         let Some(w) = window else {
-            return self.launch(id.to_string(), false);
+            return self.launch(id.to_string(), false, on);
         };
         self.close(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
     }
-    fn launch(&mut self, id: String, admin: bool) {
+    /// Start an app. Its windows open on screen `on`, that of the bar or the panel it was started from.
+    pub fn launch(&mut self, id: String, admin: bool, on: Option<isize>) {
         self.expect();
+        self.arrive(&id, on);
         self.close(false);
         self.starts(&id);
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
@@ -967,9 +972,10 @@ impl App {
             tell(&link, opened, &name);
         });
     }
-    /// Files were dropped on an app: it opens them.
-    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+    /// Files were dropped on an app: it opens them, on screen `on`.
+    pub fn open_files(&mut self, id: String, files: Vec<String>, on: Option<isize>) {
         self.expect();
+        self.arrive(&id, on);
         self.close(false);
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();

@@ -1965,10 +1965,15 @@ impl App {
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
-                // Counted along the bar of the main screen, whatever the others show.
-                let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                // Counted along the bar of the main screen, whatever the others show. Nothing was used on a screen, so what
+                // is started opens where it would.
+                let main = self.st.main;
+                if let Some(id) = self.st.apps_on(main).get(n).map(|t| t.id.clone()) {
+                    if new {
+                        self.launch(id, false, None);
+                    } else {
+                        self.app(&id, main, None);
+                    }
                 }
             }
             Key::VolumeUp => self.volume(2),
@@ -2007,6 +2012,9 @@ impl App {
                 let (h, right) = (wins::foreground(), k == VK_RIGHT);
                 // Not the desktop, which is a window too.
                 if self.st.wins.iter().any(|w| w.hwnd == h) {
+                    if shift {
+                        self.placed(h);
+                    }
                     util::thread("move", move || if shift { wins::next_screen(h, right) } else { wins::halve(h, right) });
                 }
                 return;
@@ -2389,6 +2397,7 @@ impl App {
     }
     pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, pictures: Vec<Vec<u8>>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        let on = self.index(h).map(|n| self.screens[n].m.id);
         let goal = self.index(h).and_then(|n| {
             let (x, y) = self.screens[n].desktop_point(at.0, at.1);
             self.goal(n, x, y, load)
@@ -2396,7 +2405,7 @@ impl App {
         self.dragged(h, load, None);
         match goal.filter(|_| !files.is_empty()) {
             Some(Goal::Bin) => return self.recycle(files),
-            Some(Goal::Open(id)) => return self.open_files(id, files),
+            Some(Goal::Open(id)) => return self.open_files(id, files, on),
             Some(Goal::Pin(after)) => {
                 let link = self.link.clone();
                 util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));

@@ -2,6 +2,14 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.9
+
+Düzeltilen:
+
+- Birden çok ekranda, bir ekranın çubuğundan ya da o ekranda açılan Başlat'tan veya aramadan başlatılan uygulama artık o ekranda
+  açılır; çubuktaki simgesine bırakılan dosyalar da öyle. Önceden açık pencereler, tam ekran pencereler, oyunlar ve yönetici olarak
+  çalışan programlar yerinde kalır. Yeni pencere elle başka ekrana taşınırsa orada kalır.
+
 ## v0.7.1-bar.8
 
 Yeni:

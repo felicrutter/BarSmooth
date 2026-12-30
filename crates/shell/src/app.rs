@@ -12,6 +12,7 @@ use crate::views::{self, bar, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::arrival::{Arrival, Seen};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
@@ -88,6 +89,8 @@ pub enum Tick {
     Unhover,
     /// Nothing has come of what was started.
     Passing,
+    /// What was started may have put its window on another screen by itself.
+    Arrive,
     /// Put what was chosen where the user was writing.
     Paste,
     /// The picture of a screenshot reaches the pill.
@@ -206,6 +209,12 @@ struct Passing {
     before: isize,
     /// The windows that were open then.
     known: Vec<isize>,
+}
+
+/// Move window `h` to the middle of that screen. `false` when Windows does not let it, as for a program that runs as
+/// administrator.
+fn carry_to(h: isize, s: &Overlay) -> bool {
+    wins::landing(h, s.m.x + s.m.w / 2, s.m.y + s.m.h / 2).is_some_and(|l| wins::move_to(h, &l))
 }
 
 /// Replace the pictures of the screens. Returns whether any of them changed.
@@ -348,6 +357,8 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    /// What was started from the bar or a panel of a screen, whose windows are to open there.
+    arrivals: Vec<Arrival>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -543,6 +554,7 @@ impl App {
             settings_keys: false,
             settings_asked: None,
             passing: None,
+            arrivals: vec![],
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -1029,6 +1041,10 @@ impl App {
                         wins::activate(p.before);
                     }
                 }
+            }
+            Tick::Arrive => {
+                self.windows();
+                self.look_around();
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
@@ -1526,6 +1542,63 @@ impl App {
         }
         still
     }
+    /// What is started is to open on screen `on`, of the bar or the panel it was started from. With one bar it opens where it
+    /// always has, and so it does when it was not started on any screen.
+    pub fn arrive(&mut self, id: &str, on: Option<isize>) {
+        // A game finds its own screen.
+        let Some(on) = on.filter(|m| self.st.bars.len() > 1 && self.screen(*m).is_some() && !id.starts_with("steam:")) else { return };
+        let known = self.st.wins.iter().map(|w| w.hwnd).collect();
+        // Started once more, it goes where it was started the last time.
+        self.arrivals.retain(|a| a.app != id);
+        self.arrivals.push(Arrival::new(id, on, known, Instant::now()));
+    }
+    /// Carry the new windows of what was started to its screen, if they are not there.
+    fn carry(&mut self) {
+        if self.arrivals.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.arrivals.retain(|a| !a.over(now));
+        let st = &self.st;
+        let seen: Vec<Seen> = st
+            .wins
+            .iter()
+            .filter(|w| !st.away.contains(&w.hwnd))
+            .map(|w| Seen { hwnd: w.hwnd, app: st.owner.get(&w.hwnd).map_or("", |o| o), aumid: &w.aumid, monitor: w.monitor, minimized: w.minimized })
+            .collect();
+        let mut arrivals = std::mem::take(&mut self.arrivals);
+        for a in &mut arrivals {
+            for h in a.due(&seen, now) {
+                if wins::held(h) {
+                    // Somebody has it in hand, such as a tab that was dragged out of the window.
+                    a.moved(h);
+                } else if !self.may_carry(h) || !self.screen(a.monitor).is_some_and(|s| carry_to(h, s)) {
+                    a.leave(h);
+                }
+            }
+        }
+        // A program that puts itself back where it was may not say so.
+        self.cancel(Tick::Arrive);
+        if let Some(t) = arrivals.iter().filter_map(|a| a.next(now)).min() {
+            self.at(Tick::Arrive, t);
+        }
+        self.arrivals = arrivals;
+    }
+    /// Never ours, the question of Windows about an administrator, what is full screen or a game.
+    fn may_carry(&self, h: isize) -> bool {
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h) else { return false };
+        w.pid != std::process::id() && !wins::is_consent(h) && wins::fullscreen(h).is_none() && !self.is_game(&w.exe.to_lowercase())
+    }
+    /// A program that the user or Windows knows as a game. `exe` is a full path in small letters.
+    fn is_game(&self, exe: &str) -> bool {
+        exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(exe)
+    }
+    /// Somebody moves window `h` themselves, so it is not carried back to where it was started.
+    pub fn placed(&mut self, h: isize) {
+        for a in &mut self.arrivals {
+            a.moved(h);
+        }
+    }
     /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
     fn aim(&self) {
         let ours = self.st.cfg.general.replace_taskbar && !self.run.trial && self.visible && !self.game;
@@ -1746,6 +1819,10 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Placed(h)) => {
+                self.placed(h);
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) && wins::let_banner() && self.st.toast.take_if(|t| t.note.asks).is_some() {
@@ -2549,6 +2626,7 @@ impl App {
                 self.pass_to(h);
             }
         }
+        self.carry();
     }
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
@@ -2584,7 +2662,7 @@ impl App {
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-            let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
+            let known = self.is_game(&exe);
             let large = || wins::fullscreen(front).is_some() || scaled.contains(&wins::monitor_of(front));
             self.xbox || known && large() || wins::game_running()
         };

@@ -451,6 +451,14 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+With more than one bar, what is started from a bar or a panel opens on that screen. Windows puts a new window where the program
+asks, mostly the screen it was on the last time, so Smooth carries it over afterwards (`core/arrival.rs`): a window of that app
+that was not there at the start, within 15 seconds, is moved to the middle of the screen with `landing` and `move_to`. Programs
+that put their window back where they saved it a moment later are looked at again 0.3, 1 and 3 seconds after it came or was
+carried, and carried at most three times. Nothing waits on a timer before the first window: the events of the window list say when it comes.
+Windows that were open before, what the user drags or sends away with Win+Shift+Arrow, the question about an administrator,
+what is full screen, games and Smooth's own windows are never carried; a program that runs as administrator cannot be, and stays.
+
 ## Virtual desktops
 
 The public interface of Windows (`IVirtualDesktopManager`) only tells on which desktop a window is. Those that can do more are private and

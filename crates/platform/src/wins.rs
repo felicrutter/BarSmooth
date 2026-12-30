@@ -298,6 +298,13 @@ pub fn exists(h: isize) -> bool {
 pub fn minimized(h: isize) -> bool {
     unsafe { IsIconic(hwnd(h)).as_bool() || cloaked(hwnd(h)) && set_aside(hwnd(h)) }
 }
+/// Is somebody dragging it, or sizing it, at this moment?
+pub fn held(h: isize) -> bool {
+    unsafe {
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut i).is_ok() && (i.flags & GUI_INMOVESIZE).0 != 0 && i.hwndMoveSize == hwnd(h)
+    }
+}
 /// Is it the question of Windows whether a program may run as administrator? Asked for in the background it waits minimized.
 pub fn is_consent(h: isize) -> bool {
     minimized(h) && class(hwnd(h)) == "Credential Dialog Xaml Host"
@@ -859,6 +866,8 @@ pub enum Change {
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
+    /// Somebody has moved or sized this window with the mouse or the keys. It may be on another screen now.
+    Placed(isize),
     /// A taskbar window of Explorer was shown.
     Taskbar,
     /// A banner of Windows was put away.
@@ -941,7 +950,7 @@ pub fn watch(post: Post<Change>) {
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MOVESIZEEND => Change::Placed(id(h)),
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
