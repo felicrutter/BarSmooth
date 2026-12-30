@@ -558,7 +558,10 @@ take the picture through it. Those that take it from the graphics card go unnoti
 
 All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
 place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
-new notification explains.
+new notification explains. The pill does not repeat what a banner that stays has said.
+
+The pill has two lines for a notification, so a click on it opens all of it in a panel (`What::Message`), and only the button there leads on to the
+sender. The panel has a copy: the notification may leave the list while it is being read. The card in a corner has more room and leads on at once.
 
 ## Cards
 

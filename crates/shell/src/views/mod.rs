@@ -86,6 +86,8 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
+        // Nothing in it can be pointed at, so its name is what is read out.
+        What::Message => st.message.as_ref().map_or_else(|| tr("Notifications").into(), |t| note::whole(t).0),
         What::Island(i) | What::Widget(i) if st.sharing(*i, monitor).len() > 1 => tr("Meters").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(st, *i).into(),
     }
@@ -132,6 +134,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
+        What::Message => NOTES | ICONS | CLOCK | VIEW,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | CARDS,
     }
 }
@@ -224,6 +227,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
+        What::Message => note::message_size(st, sh, ctx),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
@@ -269,6 +273,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
+        What::Message => note::message(ui),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {
@@ -294,6 +299,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Message => note::message_body(ui),
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}

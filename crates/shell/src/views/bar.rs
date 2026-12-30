@@ -262,7 +262,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
-            Pill::Toast => super::note::whole(st.toast.as_ref()?),
+            Pill::Toast => super::note::told(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),

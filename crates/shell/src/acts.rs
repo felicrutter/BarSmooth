@@ -394,6 +394,9 @@ impl App {
                 if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
                     self.dismiss(0);
                 }
+                if self.panel() == Some(&What::Message) {
+                    self.close(false);
+                }
                 self.act(Act::Url(link), at);
             }
             Act::Snooze => {
@@ -475,23 +478,33 @@ impl App {
                 self.dismiss(id);
                 match note {
                     _ if home => self.open(What::Home, Some(at.monitor), None),
-                    Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
-                    Some(notify::Note { click: Some(c @ Click::Tell(_)), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, c),
-                    Some(n) if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
-                        // Not every program listens. Then its window has to do.
-                        let front = wins::foreground();
-                        let there = n.tray.as_ref().is_some_and(|i| tray::owner_pid(i) == tray::window_pid(front));
-                        if !n.aumid.is_empty() && !there {
-                            self.unanswered = Some((self.st.sender(&n), front));
-                            self.later(Tick::Answer, 1000);
-                        }
-                    }
-                    Some(notify::Note { click: Some(c), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, c),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
-                    _ => {}
+                    Some(n) => self.follow_note(n, at),
+                    None => {}
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteRead(id) => {
+                let told = self.st.toast.take_if(|t| t.note.id == id);
+                if let Some(t) = told {
+                    self.st.message = Some(t);
+                    self.dirty |= topic::NOTES;
+                    self.open(What::Message, Some(at.monitor), None);
+                }
+            }
+            Act::NoteFollow => {
+                if let Some(t) = self.st.message.clone() {
+                    self.dismiss(t.note.id);
+                    self.follow_note(t.note, at);
+                    if self.panel() == Some(&What::Message) {
+                        self.close(false);
+                    }
+                }
+            }
+            Act::NoteDismiss(id) => {
+                self.dismiss(id);
+                if self.panel() == Some(&What::Message) && self.st.message.as_ref().is_some_and(|t| t.note.id == id) {
+                    self.close(true);
+                }
+            }
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
                 self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
@@ -976,9 +989,28 @@ impl App {
             self.close(true);
         }
     }
+    /// To where a notification leads: its address, what its program makes of a click, or the program itself.
+    fn follow_note(&mut self, n: notify::Note, at: At) {
+        match n {
+            notify::Note { click: Some(Click::Open(l)), .. } => self.act(Act::Url(l), at),
+            notify::Note { click: Some(c @ Click::Tell(_)), aumid, app, .. } if !aumid.is_empty() => self.hand_over(aumid, &app, c),
+            n if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
+                // Not every program listens. Then its window has to do.
+                let front = wins::foreground();
+                let there = n.tray.as_ref().is_some_and(|i| tray::owner_pid(i) == tray::window_pid(front));
+                if !n.aumid.is_empty() && !there {
+                    self.unanswered = Some((self.st.sender(&n), front));
+                    self.later(Tick::Answer, 1000);
+                }
+            }
+            notify::Note { click: Some(c), aumid, app, .. } if !aumid.is_empty() => self.hand_over(aumid, &app, c),
+            n if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+            _ => {}
+        }
+    }
     fn dismiss(&mut self, id: u32) {
         // Windows may have filed the message of a tray icon under a number of its own.
-        let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
+        let shown = self.st.toast.iter().chain(&self.st.message).map(|t| &t.note).find(|n| n.id == 0 && id == 0);
         if let Some(filed) = shown.and_then(|c| self.st.notes.iter().find(|n| self.st.same_message(c, n))).map(|n| n.id) {
             self.to.notes(notify::Cmd::Remove(filed));
             self.st.notes.retain(|n| n.id != filed);

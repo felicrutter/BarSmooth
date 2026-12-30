@@ -58,6 +58,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// All of a notification that the pill had to shorten.
+    Message,
     Settings(Page),
     Welcome(u8),
 }
@@ -336,6 +338,10 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// Show all that the pill has just said.
+    NoteRead(u32),
+    /// On to whoever sent the one that is being read.
+    NoteFollow,
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -717,6 +723,8 @@ pub struct State {
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     pub toast: Option<Toast>,
+    /// The one that is read in a panel. It stays when the panel closes, which takes a moment.
+    pub message: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -936,6 +944,7 @@ impl State {
             notes_denied: false,
             unfolded: None,
             toast: None,
+            message: None,
             code: None,
             shot: None,
             volume_until: None,

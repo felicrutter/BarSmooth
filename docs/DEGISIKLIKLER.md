@@ -2,6 +2,17 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.3
+
+Yeni:
+
+- Haptaki bildirime tıklayınca önce tamamı açılır: uzun yazı kısalmadan, gerekirse kaydırılarak okunur. *Aç* gönderen uygulamaya
+  götürür, *Kaldır* bildirimi siler, çarpı yalnızca paneli kapatır. İndirilen dosya, zamanlayıcı ve ajan bildirimleri eskisi gibi çalışır.
+
+Düzeltilen:
+
+- *Windows bildirimlerini gizle* açıkken, düğmesi olduğu için yerinde bırakılan bir Windows bildirimi hapta ikinci kez gösterilmez.
+
 ## v0.7.1-bar.2
 
 Düzeltilen:

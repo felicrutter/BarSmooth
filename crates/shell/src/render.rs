@@ -577,6 +577,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
             What::Note
         }
+        "message" | "message-long" => {
+            st.message = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now(), to: To::Sender });
+            if let Some(t) = st.message.as_mut().filter(|_| name.ends_with("long")) {
+                t.note.body = [t.note.body.as_str(); 24].join("\n");
+            }
+            What::Message
+        }
         "tip" => What::Tip("Visual Studio Code".into()),
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),

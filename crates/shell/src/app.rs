@@ -1737,8 +1737,9 @@ impl App {
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
-                if self.banner.shown(Instant::now()) {
-                    wins::let_banner();
+                if self.banner.shown(Instant::now()) && wins::let_banner() && self.st.toast.take_if(|t| t.note.asks).is_some() {
+                    // The banner says it, and has the buttons.
+                    self.dirty |= topic::NOTES;
                 }
                 self.later(Tick::Banner, 2500);
             }
@@ -3159,13 +3160,15 @@ impl App {
                     self.banner.told(Instant::now());
                 }
                 // Even from an app that is muted. The banner may be a moment behind.
-                if self.st.notes.iter().any(|n| n.asks && new.contains(&n.id)) && !wins::let_banner() {
+                let asks = self.st.notes.iter().any(|n| n.asks && new.contains(&n.id));
+                let banner = asks && wins::let_banner();
+                if asks && !banner {
                     self.banner.asked(Instant::now());
                 }
                 // Pictures of people go when their messages do.
-                let notes = &self.st.notes;
-                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n)).cloned().collect();
+                let (notes, read) = (&self.st.notes, self.st.message.as_ref().map(|t| &t.note));
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().chain(read).any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n) && !(banner && n.asks)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
