@@ -82,6 +82,7 @@ fn surface_no(s: Slot) -> usize {
         Slot::Pop => 3,
         Slot::Note => 4,
         Slot::Settings => 5,
+        Slot::Bar(Island::Plugin(id)) => 6 + Island::ALL.len() + id.number(),
         Slot::Bar(i) => 6 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
@@ -100,7 +101,10 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Pop,
         4 => Slot::Note,
         5 => Slot::Settings,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(6)?)?),
+        n => {
+            let n = n.checked_sub(6)?;
+            Slot::Bar(Island::ALL.get(n).copied().or_else(|| smooth_core::cards::Id::at(n - Island::ALL.len()).map(Island::Plugin))?)
+        }
     };
     let n = id & 0x3ffff;
     let place = match id >> 18 & 3 {
@@ -470,12 +474,14 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Settings].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let cards = ["one", "two"].map(|n| Island::Plugin(smooth_core::cards::Id::new(n).unwrap()));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Settings].into_iter().chain(Island::ALL.iter().chain(&cards).map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Day(0), Place::Day(12)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }
         assert_eq!(decode(0), None);
+        assert_eq!(decode(2000 << 20), None, "a card that nobody knows");
     }
 }

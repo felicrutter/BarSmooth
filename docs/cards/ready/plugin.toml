@@ -1,0 +1,7 @@
+# The file says itself what to show, as status.json next to this one does.
+format = 1
+name = "Printer"
+icon = "🖨️"
+source = 'C:\Printer\status.json'
+stale_after = 60
+links = ["example.com"]

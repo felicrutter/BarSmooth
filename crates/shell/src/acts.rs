@@ -80,6 +80,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
+            | Act::Agree(..)
+            | Act::Disagree(_)
     )
 }
 
@@ -723,6 +725,8 @@ impl App {
                     tell(&link, launch(&tools, &u), named(&u));
                 });
             }
+            Act::Agree(id, hash) => self.agree(id, &hash),
+            Act::Disagree(id) => self.disagree(id),
             Act::Unlist(p) => {
                 self.st.recent.retain(|r| !r.1.eq_ignore_ascii_case(&p));
                 self.dirty |= topic::SEARCH;

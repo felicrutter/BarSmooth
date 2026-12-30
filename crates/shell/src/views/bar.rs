@@ -148,6 +148,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            // On an upright bar there may only be room for the icon. What is old says since when.
+            Island::Plugin(id) if upright || st.plugin(id).is_some_and(|e| e.stale) => Some(format!("{} · {}", s.label, s.detail)),
+            Island::Plugin(_) => Some(s.label.clone()),
             // The speeds are there to read. All the rest is only a ring.
             i if st.sharing(i, ctx.monitor).len() > 1 => Some(st.sharing(i, ctx.monitor).into_iter().filter(|k| *k != Island::Network).map(|k| named(st, k)).collect::<Vec<_>>().join(" · ")),
             // What was left out, and which number it is.
@@ -206,7 +209,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 }
 /// A meter among others.
 fn named(st: &State, i: Island) -> String {
-    format!("{} {}", super::settings::island_name(i), alone(st, i, 0))
+    format!("{} {}", super::settings::island_name(st, i), alone(st, i, 0))
 }
 fn alone(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
@@ -238,6 +241,7 @@ fn alone(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Plugin(id) => st.plugin(id).map_or(String::new(), |e| super::card::spoken(st, e)),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -273,7 +277,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::ShowDesktop => Some((super::settings::island_name(st, i).into(), Act::ShowDesktop)),
+        Island::Plugin(id) => Some((st.plugin(id)?.name().into(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -983,6 +988,25 @@ fn other(f: &mut Flow, st: &State, ctx: Ctx, i: Island, after: f32) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        // One that is off or not there takes no room, but keeps its place.
+        Island::Plugin(id) => {
+            let Some(e) = st.plugin(id) else {
+                f.x = 0.0;
+                return;
+            };
+            let ((says, value), icon) = (super::card::text(e), super::card::icon(e));
+            let col = super::card::colour(&c, e, if value { c.text } else { c.dim });
+            // Smaller letters than that nobody can read.
+            let fits = !f.down || f.wide(says, 13.0, 600) * 8.0 / 13.0 <= f.h - 7.0;
+            let says = if fits { says } else { "" };
+            if icon.is_some() || says.is_empty() {
+                f.add(20.0, |ui, r| super::card::draw_icon(ui, icon, r, 14.0, col));
+                f.step(if says.is_empty() { 0.0 } else { 6.0 });
+            }
+            if !says.is_empty() {
+                f.text(says, 13.0, 600, col);
+            }
         }
         Island::Wallpaper => {
             f.x = 5.0;

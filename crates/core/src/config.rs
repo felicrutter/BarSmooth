@@ -227,6 +227,9 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// A card of the user, `plugin:name`. Not one of `ALL`.
+    #[serde(untagged)]
+    Plugin(crate::cards::Id),
 }
 
 impl Island {
@@ -1524,6 +1527,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cards_have_a_place_among_the_islands() {
+        let card = |n: &str| Island::Plugin(crate::cards::Id::new(n).unwrap());
+        let c = Config::parse("[bar]\norder = ['status', 'plugin:Fuel', 'plugin:../x', 'plugin:', 'fuel', 'pill', 'apps', 'plugin:fuel']\nright = ['plugin:gone']");
+        assert_eq!(c.bar.order, [Island::Status, card("fuel"), Island::Pill, Island::Apps]);
+        assert_eq!(c.bar.right, [card("gone")], "the place stays, whether the folder is there or not");
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("\"plugin:fuel\""));
+        assert_eq!(Config::parse(&text), c);
+        assert!(!card("fuel").fixed() && !card("fuel").meter());
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

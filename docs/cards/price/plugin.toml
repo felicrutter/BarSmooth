@@ -1,0 +1,20 @@
+# A price from an address. Put an address of your own here: example.com has no such page.
+format = 1
+name = "Fuel"
+icon = "⛽"
+source = "https://example.com/fuel.json"
+every = 30
+stale_after = 120
+
+[values]
+price = "/data/0/price"
+week = "/data/0/week"
+
+[show]
+text = "{price} €"
+
+[[panel]]
+title = "Unleaded 95"
+sub = "{price} €"
+chart = "{week}"
+url = "https://example.com/fuel"

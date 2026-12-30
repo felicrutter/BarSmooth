@@ -1,0 +1,8 @@
+{
+  "icon": "🖨️",
+  "text": "62 %",
+  "panel": [
+    { "id": "job", "title": "Lamp foot", "sub": "1 h 20 min left", "chart": 0.62, "url": "https://example.com/printer" },
+    { "id": "bed", "title": "Heat of the bed", "sub": "60 °C", "chart": [0.2, 0.35, 0.5, 0.58, 0.6, 0.6, 0.59, 0.6] }
+  ]
+}
