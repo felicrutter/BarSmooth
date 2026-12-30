@@ -31,6 +31,16 @@ fn main() {
                 l.list(false);
                 println!("second listing {:?}", t.elapsed());
             }
+            "packages" => {
+                // Every process with the identity of a package, and whether its windows are taken for that app.
+                let (mut all, mut n) = (vec![0u32; 8192], 0u32);
+                let _ = unsafe { windows::Win32::System::ProcessStatus::EnumProcesses(all.as_mut_ptr(), all.len() as u32 * 4, &mut n) };
+                for pid in &all[..n as usize / 4] {
+                    if let Some((aumid, own)) = wins::package_app(*pid) {
+                        println!("{pid} {} [{aumid}] {}", if own { "own" } else { "inherited" }, util::process_path(*pid).unwrap_or_default());
+                    }
+                }
+            }
             "apps" => {
                 let v = apps::installed();
                 println!("{} apps, {:?}", v.len(), t.elapsed());

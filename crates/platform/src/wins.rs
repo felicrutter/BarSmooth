@@ -16,7 +16,10 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::Storage::Packaging::Appx::{
+    GetApplicationUserModelId, GetPackageFullName, GetPackagePathByFullName2, PackagePathType_Effective, PackagePathType_EffectiveExternal, PackagePathType_Install, PackagePathType_MachineExternal,
+    PackagePathType_Mutable, PackagePathType_UserExternal,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -46,10 +49,15 @@ struct Owner {
     pid: u32,
 }
 
+/// For a package and a program with its identity, whether that is the app of the package. There are few of them, so they are
+/// kept for good.
+type Programs = HashMap<(String, String), bool>;
+
 /// Remembers who owns which window, so listing them is cheap.
 #[derive(Default)]
 pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
+    programs: RefCell<Programs>,
     /// Those found on other virtual desktops.
     away: RefCell<HashSet<isize>>,
     desktops: OnceCell<Option<IVirtualDesktopManager>>,
@@ -159,25 +167,75 @@ pub fn profile(h: isize, app: &str) -> Option<Profile> {
         whole.then(|| Profile { app: app.into(), name, icon: icon.unwrap_or_default().into(), command })
     }
 }
-fn process_aumid(pid: u32) -> Option<String> {
+/// The app a process is to Windows by its package, and the full name of that package.
+fn package_of(pid: u32) -> Option<(String, Option<String>)> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut b, mut n) = ([0u16; 256], 256u32);
         let r = GetApplicationUserModelId(p, &mut n, Some(PWSTR(b.as_mut_ptr())));
+        let (mut f, mut m) = ([0u16; 256], 256u32);
+        let full = GetPackageFullName(p, &mut m, Some(PWSTR(f.as_mut_ptr()))).is_ok().then(|| text(&f));
         let _ = CloseHandle(p);
-        r.is_ok().then(|| text(&b))
+        r.is_ok().then(|| (text(&b), full))
     }
 }
-fn owner_of(h: HWND) -> Owner {
+/// Every folder of a package: where it is installed and where it keeps what changes, but also the folder outside of it of a
+/// program that was given an identity, and that of a game installed elsewhere. `None` when Windows cannot tell.
+fn package_folders(full: &str) -> Option<Vec<String>> {
+    let kinds = [PackagePathType_Install, PackagePathType_Mutable, PackagePathType_Effective, PackagePathType_MachineExternal, PackagePathType_UserExternal, PackagePathType_EffectiveExternal];
+    let full = HSTRING::from(full);
+    let mut out = vec![];
+    for kind in kinds {
+        let (mut b, mut n) = ([0u16; 1024], 1024u32);
+        match unsafe { GetPackagePathByFullName2(&full, kind, &mut n, Some(PWSTR(b.as_mut_ptr()))) } {
+            ERROR_SUCCESS => out.push(text(&b)),
+            // It has none of that kind.
+            APPMODEL_ERROR_NO_MUTABLE_DIRECTORY | ERROR_NOT_FOUND => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+/// Is `exe`, which has the identity of the package `full`, the app of that package? See `tasks::own_program`.
+fn own_program(full: &str, exe: &str, known: &mut Programs) -> bool {
+    let key = (full.to_string(), exe.to_lowercase());
+    if let Some(own) = known.get(&key) {
+        return *own;
+    }
+    let folders = package_folders(full);
+    let own = smooth_core::tasks::own_program(exe, folders.as_deref());
+    // When Windows could not tell, it is asked again for the next window.
+    if folders.is_some() {
+        known.insert(key, own);
+    }
+    own
+}
+/// The app a process is by its package, unless it only got the identity from the one that started it. `store`: it has the
+/// window of a Store app, and those only Windows starts, always as that app.
+fn process_aumid(pid: u32, exe: &str, store: bool, known: &mut Programs) -> Option<String> {
+    let (aumid, full) = package_of(pid)?;
+    (store || exe.is_empty() || full.is_none_or(|f| own_program(&f, exe, known))).then_some(aumid)
+}
+/// The app a process is to Windows by its package, and whether it is taken for that app, as the windows are.
+pub fn package_app(pid: u32) -> Option<(String, bool)> {
+    let (aumid, _) = package_of(pid)?;
+    let own = process_aumid(pid, &process_path(pid).unwrap_or_default(), false, &mut Programs::new()).is_some();
+    Some((aumid, own))
+}
+fn owner_of(h: HWND, known: &mut Programs) -> Owner {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        let kind = class(h);
         // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
         // whose frame it is must not be taken for them: ending it would close them all.
-        if class(h) == "ApplicationFrameWindow" {
+        if kind == "ApplicationFrameWindow" {
             pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        let exe = process_path(pid).unwrap_or_default();
+        let store = matches!(kind.as_str(), "ApplicationFrameWindow" | "Windows.UI.Core.CoreWindow");
+        let aumid = window_aumid(h).or_else(|| process_aumid(pid, &exe, store, known)).unwrap_or_default();
+        Owner { aumid, exe, pid }
     }
 }
 
@@ -203,7 +261,7 @@ impl Lister {
     }
     /// Front to back, with those that are to be left out and why. `all_desktops`: also the windows on other virtual desktops.
     pub fn list(&self, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
-        let mut owners = self.owners.borrow_mut();
+        let (mut owners, mut programs) = (self.owners.borrow_mut(), self.programs.borrow_mut());
         self.away.borrow_mut().retain(|h| elsewhere(*h));
         let out: Vec<(Win, Option<Aside>)> = all()
             .into_iter()
@@ -213,7 +271,7 @@ impl Lister {
                 if t.is_empty() {
                     return None;
                 }
-                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h, &mut programs)).clone();
                 let monitor = monitor_of(id(h));
                 Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
             })

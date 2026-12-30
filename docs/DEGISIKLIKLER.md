@@ -9,6 +9,9 @@ Düzeltilen:
 - Birden çok ekranda, bir ekranın çubuğundan ya da o ekranda açılan Başlat'tan veya aramadan başlatılan uygulama artık o ekranda
   açılır; çubuktaki simgesine bırakılan dosyalar da öyle. Önceden açık pencereler, tam ekran pencereler, oyunlar ve yönetici olarak
   çalışan programlar yerinde kalır. Yeni pencere elle başka ekrana taşınırsa orada kalır.
+- Bir Store uygulamasından (ör. yeni Outlook) başlatılan programlar artık o uygulama sayılmaz. Outlook'tan açılan BarFiles'ın
+  pencereleri ve onun açtığı Excel çalışma kitabı kendi simgelerinde görünür; Outlook simgesinin pencere sayısında ve listesinde
+  yalnızca Outlook'un kendi pencereleri kalır.
 
 ## v0.7.1-bar.8
 

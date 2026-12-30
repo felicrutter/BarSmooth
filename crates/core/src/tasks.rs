@@ -247,6 +247,28 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     })
 }
 
+/// Does `path` lie somewhere inside `folder`? Windows writes the same place in more than one way: in other letters, with `/`,
+/// with `\\?\` in front or with a separator at the end.
+pub fn in_folder(path: &str, folder: &str) -> bool {
+    let parts = |p: &str| {
+        let p = p.replace('/', "\\");
+        let rest = [r"\\?\UNC\", r"\\?\", r"\??\"].iter().find_map(|x| p.strip_prefix(x)).unwrap_or(&p);
+        rest.split('\\').filter(|s| !s.is_empty() && *s != ".").map(str::to_lowercase).collect::<Vec<_>>()
+    };
+    let (path, folder) = (parts(path), parts(folder));
+    !folder.is_empty() && path.len() > folder.len() && path.iter().zip(&folder).all(|(a, b)| a == b)
+}
+
+/// Is a program that has the identity of a package the app of that package? Whoever a packaged app starts gets its identity
+/// unless it breaks away, and so does whoever that one starts: Excel is Outlook to Windows when it opens a workbook for a file
+/// manager that was started from Outlook. Only a program in one of the folders of the package is its app, and the browser
+/// engine that shows its pages, which lives in a folder of its own. `folders` are all those Windows names, `None` when it
+/// cannot tell; then, as when the program is not known, the identity stands.
+pub fn own_program(exe: &str, folders: Option<&[String]>) -> bool {
+    let engine = exe.rsplit(['\\', '/']).next().is_some_and(|f| f.eq_ignore_ascii_case("msedgewebview2.exe"));
+    exe.is_empty() || engine || folders.is_none_or(|all| all.is_empty() || all.iter().any(|f| in_folder(exe, f)))
+}
+
 /// What a program calls itself: `name.launcher.exe` is `name`.
 fn own_name(file: &str) -> &str {
     file.trim_end_matches(".exe").trim_end_matches("launcher").trim_end_matches(['.', '-', '_', ' '])
@@ -775,5 +797,50 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn a_path_in_a_folder() {
+        let folder = r"C:\Program Files\WindowsApps\Raycast.Raycast_2.18.1.0_x64__qypenmj9wpt2a";
+        let all = [
+            r"C:\Program Files\WindowsApps\Raycast.Raycast_2.18.1.0_x64__qypenmj9wpt2a\Raycast\Raycast.exe",
+            r"c:\program files\windowsapps\RAYCAST.RAYCAST_2.18.1.0_X64__QYPENMJ9WPT2A\raycast.exe",
+            r"\\?\C:\Program Files\WindowsApps\Raycast.Raycast_2.18.1.0_x64__qypenmj9wpt2a\Raycast.exe",
+            "C:/Program Files/WindowsApps/Raycast.Raycast_2.18.1.0_x64__qypenmj9wpt2a/Raycast.exe",
+        ];
+        for exe in all {
+            assert!(in_folder(exe, folder), "{exe}");
+        }
+        assert!(in_folder(r"C:\Apps\Foo\x.exe", r"C:\Apps\Foo\"), "a separator at the end");
+        assert!(in_folder(r"C:\Apps\Foo\x.exe", r"\\?\C:\Apps\Foo"));
+        assert!(in_folder(r"\\server\share\Foo\x.exe", r"\\?\UNC\server\share\Foo"));
+        assert!(!in_folder(r"C:\Apps\FooBar\x.exe", r"C:\Apps\Foo"), "another folder that begins alike");
+        assert!(!in_folder(r"C:\Apps\Foo", r"C:\Apps\Foo\"), "the folder itself");
+        assert!(!in_folder(r"D:\Apps\Foo\x.exe", r"C:\Apps\Foo"));
+        assert!(!in_folder(r"C:\x.exe", r"C:\Apps\Foo"));
+        assert!(!in_folder(r"C:\Apps\Foo\x.exe", ""), "no folder at all");
+        assert!(!in_folder(r"C:\Apps\Foo\x.exe", r"\"));
+    }
+    #[test]
+    fn a_program_started_from_a_packaged_app_is_not_that_app() {
+        const OUTLOOK: &str = "Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows";
+        let outlook = [r"C:\Program Files\WindowsApps\Microsoft.OutlookForWindows_1.2026.1207.200_x64__8wekyb3d8bbwe".to_string()];
+        let (excel, files) = (r"C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE", r"C:\Users\Me\AppData\Local\BarFiles\current\barfiles.exe");
+        let olk = r"C:\Program Files\WindowsApps\Microsoft.OutlookForWindows_1.2026.1207.200_x64__8wekyb3d8bbwe\olk.exe";
+        assert!(own_program(olk, Some(&outlook)));
+        assert!(!own_program(files, Some(&outlook)), "started from Outlook");
+        assert!(!own_program(excel, Some(&outlook)), "started from what was started from Outlook");
+        // A package with a folder outside WindowsApps, for a program installed elsewhere or for a game.
+        let sparse = [r"C:\Program Files\WindowsApps\Tool_1.0.0.0_x64__abc".to_string(), r"C:\Program Files\Tool".into()];
+        assert!(own_program(r"C:\Program Files\Tool\bin\tool.exe", Some(&sparse)));
+        let engine = r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\msedgewebview2.exe";
+        assert!(own_program(engine, Some(&outlook)), "it shows the pages of Outlook");
+        assert!(own_program(excel, None), "Windows could not tell");
+        assert!(own_program(excel, Some(&[])), "nor here");
+        assert!(own_program("", Some(&outlook)), "the program is not known");
+        // So their windows go to their own pins, and Outlook keeps only its own.
+        let apps = [(OUTLOOK, ""), ("Microsoft.Office.EXCEL.EXE.15", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE"), (files, files)];
+        let of = |exe: &str| match_window(if own_program(exe, Some(&outlook)) { OUTLOOK } else { "" }, exe, "", "", &apps, &[]);
+        assert_eq!([of(olk), of(excel), of(files)], [Some(0), Some(1), Some(2)]);
+        assert_eq!(match_window(OUTLOOK, excel, "", "", &apps, &[]), Some(0), "as it was before");
     }
 }
