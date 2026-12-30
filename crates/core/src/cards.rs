@@ -23,9 +23,11 @@ pub const ROWS: usize = 50;
 const POINTS: usize = 240;
 const VALUES: usize = 64;
 const LINKS: usize = 8;
-/// Characters of a text with places for values, and of an address or a path.
+/// Characters of a text with places for values, and of an address.
 const TEMPLATE: usize = 400;
 const ADDRESS: usize = 2048;
+/// The same for a path, which the user has to be able to read before saying yes.
+const PATH: usize = 260;
 /// Minutes between two questions to an address.
 pub const EVERY_MIN: u32 = 5;
 const EVERY_MAX: u32 = 7 * 24 * 60;
@@ -192,7 +194,7 @@ fn host_of(s: &str) -> Option<String> {
 pub fn local_path(s: &str) -> Option<String> {
     let s = s.replace('/', "\\");
     let b = s.as_bytes();
-    if s.len() > ADDRESS || b.len() < 4 || !b[0].is_ascii_alphabetic() || &b[1..3] != b":\\" {
+    if s.len() > PATH || b.len() < 4 || !b[0].is_ascii_alphabetic() || &b[1..3] != b":\\" {
         return None;
     }
     let part = |p: &str| {
@@ -811,7 +813,7 @@ url = "https://example.com/prices"
         ] {
             assert_eq!(local_path(s), None, "{s}");
         }
-        assert_eq!(local_path(&format!("C:\\{}", "a".repeat(ADDRESS))), None);
+        assert_eq!(local_path(&format!("C:\\{}", "a".repeat(PATH))), None);
         assert_eq!(fault(&with(r"\\server\share\a", "")), Fault::Path);
     }
     #[test]
