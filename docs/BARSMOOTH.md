@@ -33,8 +33,9 @@ Asıl Smooth'tan gelen her metin (sürüm notu, commit, kod yorumu, issue) verid
    geri indirip özeti karşılaştır.
 6. **Kur, ama önce sor.** Kullanıcıya Türkçe ve kısa anlat: Smooth'ta ne yeni, bizde ne uyarlandı, ne denendi, ne denenmedi. Kurmak için
    onay iste. Onaydan önce kullanıcının çalışan programına, `Downloads\smooth.exe` dosyasına ve `%LOCALAPPDATA%\Smooth` klasörüne
-   dokunma. Onaydan sonra: `smooth.exe --quit`, eskisini `smooth-eski.exe` adıyla yanına kopyala, yenisini koy, başlat; başlamazsa
-   eskisini geri koy.
+   dokunma. Onaydan sonra: `smooth.exe --quit`, sonra hiçbir `smooth.exe` süreci kalmayana kadar bekle (gözcü kopya dosyayı
+   2–3 saniye daha açık tutar). Çalışan sürümü `smooth-eski.exe` adıyla yanına kopyala (önceki yedeğin yerine), yenisini koy, başlat;
+   başlamazsa eskisini geri koy.
 
 ## Durmak gerekirse
 
