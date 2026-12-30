@@ -864,6 +864,15 @@ impl Bar {
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
     }
+    /// Whether the pill lies at an end of the bar, apart from the row in the middle.
+    pub fn pill_at_end(&self) -> bool {
+        matches!(self.zone(Island::Pill), Some(Zone::Left | Zone::Right)) && !self.packed && !self.edge.upright()
+    }
+    /// Whether what belongs to the pill opens beside the bar. Growing at an end, it would push the row in the middle away,
+    /// and the apps with it.
+    pub fn pill_floats(&self) -> bool {
+        self.floats() || self.pill_at_end()
+    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
         self.growth.min(47.0 / self.icon_size)

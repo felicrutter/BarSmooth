@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol, Zone};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -121,9 +121,7 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
 /// What is kept free for the pill at an end of a lying bar, whatever it says, so that the others keep their places. It is as
 /// wide as a song with a long title, and less on a narrow screen. `None` where the pill is one of a row in the middle.
 pub fn pill_kept(st: &State, ctx: Ctx) -> Option<f32> {
-    let bar = &st.cfg.bar;
-    let at_an_end = matches!(bar.zone(Island::Pill), Some(Zone::Left | Zone::Right));
-    (at_an_end && !bar.packed && !bar.edge.upright()).then(|| (ctx.w * 0.2).clamp(240.0, 314.0).floor())
+    st.cfg.bar.pill_at_end().then(|| (ctx.w * 0.2).clamp(240.0, 314.0).floor())
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {

@@ -381,6 +381,8 @@ one of them at most). `core/layout.rs` places them.
 - A pill at an end of the bar keeps a place of one size (`bar::pill_kept`), whatever it says and also while it is away. Songs and
   notifications change its width many times an hour, and the row in the middle would step aside and come back each time. Its words are cut
   short to fit. In the middle row it still moves its neighbours.
+- What belongs to a pill at an end opens beside the bar (`Bar::pill_floats`), as if floating panels were on. Growing there, it would take the
+  place of the row in the middle, and the apps would leave. Start is above its button then.
 - When there is not enough room, the apps take fewer places first, down to four. Then islands go: those that are read before those that are clicked, and
   of these the one furthest from the pill. The pill, the apps and the clock always stay.
 - Told to keep together (`bar.packed`), the three rows are one, in the middle of the screen. It is the same row that they become when there is

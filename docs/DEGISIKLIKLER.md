@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.4
+
+Düzeltilen:
+
+- Hap çubuğun bir ucundaysa Başlat artık haptan değil, Başlat düğmesinin üstünden açılır; Windows tuşuyla da. Ana panel, müzik, pano
+  ve bildirim gibi haptan açılan öteki paneller de çubuğun üstünde açılır; ortadaki uygulamalar kaybolmaz ve yerinden oynamaz.
+
 ## v0.7.1-bar.3
 
 Yeni:

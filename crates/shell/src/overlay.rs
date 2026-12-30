@@ -65,7 +65,8 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    let bar = &st.cfg.bar;
+    panel_owner(w).is_some_and(|i| if i == Island::Pill { bar.pill_floats() } else { bar.floats() }) || *w == What::Start && st.cfg.search.start_at != StartAt::Pill
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -1731,6 +1732,36 @@ mod tests {
             // It says everything again when that is closed.
             assert_eq!(arrange(&st, &sh, &mut ctx, None, None), free);
         }
+    }
+    #[test]
+    fn a_pill_at_an_end_opens_its_panels_without_moving_the_apps() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let sh = Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.order = vec![Island::Apps, Island::Status];
+        st.tasks = (0..60).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        for w in [3440.0, 2560.0, 1366.0] {
+            for left in [true, false] {
+                (st.cfg.bar.left, st.cfg.bar.right) = if left { (vec![Island::Pill], vec![]) } else { (vec![], vec![Island::Pill]) };
+                let mut ctx = Ctx { apps: 0, monitor: 0, w, h: 1080.0 };
+                let free = arrange(&st, &sh, &mut ctx, None, None);
+                let apps = free.iter().find(|p| p.0 == Island::Apps).unwrap().1;
+                for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update, What::Message] {
+                    assert_eq!(grows_from(&st, &what), None, "{what:?}");
+                    let open = Panel { what, monitor: ctx.monitor, from: rect(apps.x, apps.y, apps.h, apps.h) };
+                    assert_eq!(arrange(&st, &sh, &mut ctx, Some(&open), None), free);
+                    let a = place_of(&st, &sh, ctx, &open, None);
+                    assert!(a.bottom() <= apps.y && a.y >= 0.0 && a.x >= 0.0 && a.right() <= w, "{:?}: {a:?} over {apps:?}", open.what);
+                }
+                // The clock is in the middle, and its panels still grow there.
+                assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), Some(Island::Status));
+            }
+        }
+        // Kept together, or in the middle row, the pill has its panels again.
+        st.cfg.bar.packed = true;
+        assert_eq!(grows_from(&st, &What::Start), Some(Island::Pill));
+        (st.cfg.bar.packed, st.cfg.bar.right, st.cfg.bar.order) = (false, vec![], vec![Island::Apps, Island::Pill, Island::Status]);
+        assert_eq!(grows_from(&st, &What::Start), Some(Island::Pill));
     }
     #[test]
     fn start_opens_where_it_is_told_to() {

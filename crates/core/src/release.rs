@@ -6,7 +6,7 @@ use std::fmt;
 /// Where releases come from.
 pub const REPO: &str = "fursonek/smooth";
 /// BarSmooth: which of our builds of this version it is. The tag of its release is `v<version>-<BUILD>`.
-pub const BUILD: &str = "bar.3";
+pub const BUILD: &str = "bar.4";
 /// BarSmooth: whether the program looks for new versions itself. The ones at `REPO` lack our changes and would take the place
 /// of this program, and ours are in a private repository, which nobody can ask without signing in.
 pub const LOOKS: bool = false;
