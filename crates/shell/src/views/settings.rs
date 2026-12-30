@@ -4,9 +4,10 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::cards::{Consent, Source};
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
+use smooth_core::i18n::{capital, english, percent, plural, span, tr, weekday_alone};
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
@@ -204,6 +205,16 @@ impl List<'_, '_, '_> {
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
+            if let Some(s) = self.ui.out.spots.last_mut() {
+                s.detail = sub.into();
+            }
+        }
+    }
+    /// Only to be read, also by those who cannot see it.
+    fn says(&mut self, title: &str, sub: &str) {
+        if let Some(r) = self.card(title, sub, 0.0) {
+            let s = self.ui.spot(r, title, ROW_RADIUS, Act::None);
+            (s.detail, s.glow) = (sub.into(), None);
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -312,8 +323,9 @@ pub fn details() -> [(Detail, &'static str); 5] {
     [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
 }
 
-pub fn island_name(i: Island) -> &'static str {
+pub fn island_name(st: &State, i: Island) -> &str {
     match i {
+        Island::Plugin(id) => st.plugin(id).map_or(id.name(), |e| e.name()),
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
@@ -719,6 +731,32 @@ fn bar(l: &mut List) {
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 
+/// The cards in their folder. Somebody who has no such folder sees nothing of them.
+fn cards_found(l: &mut List) {
+    let st = l.ui.st;
+    let Some(all) = &st.plugins else { return };
+    l.section(tr("Cards"));
+    for e in all {
+        let card = match &e.card {
+            Ok(c) => c,
+            Err(f) => {
+                l.warn = true;
+                l.says(e.name(), &super::card::fault(f));
+                continue;
+            }
+        };
+        let place = match &card.source {
+            Source::Web(a) => format!("{} · {}", a.host(), span(card.every as i64 * 60)),
+            Source::File(p) => p.clone(),
+        };
+        l.warn = e.consent == Consent::Changed;
+        let sub = if l.warn { tr("Changed since you agreed") } else { &place };
+        let on = e.consent == Consent::On;
+        l.switch(&card.name, sub, on, if on { Act::Disagree(e.id) } else { Act::Open(What::Menu(Menu::Agree(e.id, e.hash.clone()))) });
+    }
+    let folder = crate::cards::folder().to_string_lossy().into_owned();
+    l.button(tr("Folder"), if all.is_empty() { tr("Nothing found") } else { "" }, tr("Open folder"), Act::Url(folder));
+}
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -727,7 +765,7 @@ fn islands(l: &mut List) {
             return;
         }
         l.section(tr("On the bar of this screen"));
-        for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())) {
+        for i in cfg.bar.islands().filter(|i| !matches!(i, Island::Plugin(id) if st.plugin(*id).is_none()) && *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())) {
             let (on, key) = (cfg.bar.is_on(i, &key), key.clone());
             let act = Act::Set(Rc::new(move |c: &mut Config| {
                 c.bar.on_screen(&key, |s| {
@@ -737,7 +775,7 @@ fn islands(l: &mut List) {
             }));
             let here = st.only().is_some_and(|d| d.monitor == l.ui.ctx.monitor);
             let sub = if here { l.room(i) } else { "" };
-            l.switch(island_name(i), sub, on, act);
+            l.switch(island_name(st, i), sub, on, act);
         }
         return;
     }
@@ -751,7 +789,8 @@ fn islands(l: &mut List) {
         false if st.rtl => [tr("Right"), tr("Left")],
         false => [tr("Left"), tr("Right")],
     };
-    for i in Island::ALL.iter().copied() {
+    let cards = st.plugins.iter().flatten().filter(|e| e.on().is_some()).map(|e| Island::Plugin(e.id));
+    for i in Island::ALL.iter().copied().chain(cards) {
         // Meters that share an island are all where that is.
         let now = cfg.bar.zone(i).and_then(|_| cfg.bar.zone(cfg.bar.sharing(i, "")[0]));
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
@@ -769,7 +808,7 @@ fn islands(l: &mut List) {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
                 let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
+                l.pick(island_name(st, i), sub, &places)
             }
         }
         if i == Island::Disk && now.is_some() {
@@ -835,7 +874,8 @@ fn islands(l: &mut List) {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
     });
-    l.section(island_name(Island::Status));
+    cards_found(l);
+    l.section(tr("Clock and status"));
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));

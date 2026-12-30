@@ -3,6 +3,7 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
+use smooth_core::cards::{Consent, Id};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
@@ -120,6 +121,8 @@ pub enum Menu {
     Reset(Page),
     /// How much of the limits is on the bar.
     Limits,
+    /// The question before a card is read for the first time. It is about the file with this hash only.
+    Agree(Id, String),
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
@@ -413,6 +416,9 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    /// Yes to the card whose file has this hash.
+    Agree(Id, String),
+    Disagree(Id),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -748,6 +754,8 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// The cards that were found, also those that are off or broken. `None`: there is no folder for them.
+    pub plugins: Option<Vec<crate::cards::Entry>>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -954,6 +962,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            plugins: None,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
@@ -1262,6 +1271,14 @@ impl State {
         }
         let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
         bar.tray_pins.iter().flat_map(of).collect()
+    }
+    /// A card that the user has agreed to, which is the only one there is something to see of.
+    pub fn plugin(&self, id: Id) -> Option<&crate::cards::Entry> {
+        self.plugins.iter().flatten().find(|e| e.id == id && e.on().is_some())
+    }
+    /// A card that the user can be asked about, with the file that has this hash.
+    pub fn asks(&self, id: Id, hash: &str) -> Option<&crate::cards::Entry> {
+        self.plugins.iter().flatten().find(|e| e.id == id && e.hash == hash && e.card.is_ok() && e.consent != Consent::On)
     }
     /// The names of the graphics cards. Two of the same model cannot be told apart.
     pub fn cards(&self) -> Vec<&str> {

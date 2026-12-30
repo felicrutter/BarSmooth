@@ -12,7 +12,7 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
 use smooth_platform::wins::Win;
 
-const PAD: f32 = 18.0;
+pub(super) const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// A meter next to others, and the room between two of them.
@@ -54,6 +54,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
+            Island::Plugin(id) => super::card::size(st, *id, max),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -93,7 +94,7 @@ fn columns(st: &State, ctx: Ctx, i: Island) -> (Vec<(Island, usize, f32)>, f32) 
     (places, ends.into_iter().fold(0.0, f32::max) - BETWEEN.1 + PAD)
 }
 
-fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
+pub(super) fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
     let w = ui.p.measure(right, 12.5, 400) + 4.0;
@@ -134,6 +135,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Plugin(id) => super::card::draw(ui, a, id),
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
@@ -823,6 +825,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
+    }
+    if let What::Widget(Island::Plugin(id)) = w {
+        return super::card::body(ui, *id);
     }
     if let What::Widget(i) = w {
         if st.sharing(*i, ui.ctx.monitor).len() > 1 {

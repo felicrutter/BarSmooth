@@ -144,7 +144,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Letters => vec![],
+        Menu::Letters | Menu::Agree(..) => vec![],
         Menu::StartFolder(id) => {
             let mut v = vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))];
             v.extend(regroup(&st.start_pins(), Tile::Folder(*id)));
@@ -462,6 +462,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
+    if let Menu::Agree(id, hash) = m {
+        return super::card::consent_size(st, sh, *id, hash);
+    }
     let v = items(st, ctx, m);
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
@@ -478,6 +481,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Letters {
         return letters(ui);
+    }
+    if let Menu::Agree(id, hash) = m {
+        return super::card::consent(ui, *id, hash);
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let mut items = items(ui.st, ui.ctx, m);

@@ -133,6 +133,24 @@ fn sing(st: &mut State) {
         t.position = 89.0;
     }
 }
+/// The cards from the examples, on the bar. `…-old` and `…-none`: with values from long ago, and with none.
+fn cards(st: &mut State, name: &str) -> Option<()> {
+    let now = os::util::now() as u64;
+    let at = now - (os::util::to_local(now as i64) - st.now) as u64 - if name.ends_with("-old") { 86_400 } else { 240 };
+    let all = [
+        ("temperature", include_str!("../../../docs/cards/temperature/plugin.toml"), include_str!("../../../docs/cards/temperature/temperature.json")),
+        ("price", include_str!("../../../docs/cards/price/plugin.toml"), include_str!("../../../docs/cards/price/fuel.json")),
+        ("ready", include_str!("../../../docs/cards/ready/plugin.toml"), include_str!("../../../docs/cards/ready/status.json")),
+    ];
+    let all = all.map(|(id, toml, data)| crate::cards::Entry::sample(id, toml, (!name.ends_with("-none")).then_some(data), at, at + if name.ends_with("-old") { 86_400 } else { 240 }));
+    let all: Vec<_> = all.into_iter().collect::<Option<_>>()?;
+    for i in [Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Disk] {
+        st.cfg.bar.put(i, None);
+    }
+    all.iter().for_each(|e| st.cfg.bar.put(Island::Plugin(e.id), Some(smooth_core::config::Zone::Middle)));
+    st.plugins = Some(all);
+    Some(())
+}
 /// What a timer says at its end.
 fn over(st: &State) -> Toast {
     let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
@@ -174,6 +192,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             pick(st, name.strip_suffix("-strip")?);
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
+        }
+        "card-bar" | "card-bar-old" | "card-bar-none" => {
+            cards(st, name)?;
+            return Some(vec![]);
+        }
+        "card-panel" | "card-panel-old" | "card-panel-none" | "card-price" => {
+            cards(st, name)?;
+            What::Widget(Island::Plugin(smooth_core::cards::Id::new(if name == "card-price" { "price" } else { "temperature" })?))
+        }
+        "card-settings" => {
+            use crate::cards::Entry;
+            cards(st, name)?;
+            let changed = st.plugins.as_mut()?.last_mut()?;
+            changed.consent = smooth_core::cards::Consent::Changed;
+            let more = [
+                ("tides", "format = 1\nname = \"Tides\"\nsource = \"https://example.com/tides.json\"\nevery = 60"),
+                ("broken", "format = 1\nname = Tides"),
+                ("share", "format = 1\nname = \"x\"\nsource = '\\\\server\\share\\a.json'"),
+            ];
+            let more = more.map(|(id, toml)| Some(Entry::new(smooth_core::cards::Id::new(id)?, Some(toml.as_bytes()))));
+            st.plugins.as_mut()?.extend(more.into_iter().flatten());
+            What::Settings(Page::Islands)
+        }
+        "card-consent-web" | "card-consent-file" => {
+            cards(st, name)?;
+            let e = st.plugins.as_mut()?.get_mut(if name == "card-consent-web" { 1 } else { 2 })?;
+            e.consent = smooth_core::cards::Consent::Off;
+            What::Menu(Menu::Agree(e.id, e.hash.clone()))
         }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
             let b = st.battery.as_mut()?;

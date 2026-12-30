@@ -117,6 +117,13 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
+    /// The cards that were found.
+    Cards(crate::cards::Found),
+    /// Something was written in their folder.
+    CardsChanged,
+    /// The same for the file that a card reads.
+    CardNews(smooth_core::cards::Id),
+    CardRead(crate::cards::Reading),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),

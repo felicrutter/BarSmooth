@@ -123,6 +123,10 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Somebody has written in the folder of the cards.
+    FindCards,
+    /// The source of a card is to be read, or what it shows is old.
+    Cards,
     /// Has somebody else changed the settings file?
     Reread,
     /// Is there a new version?
@@ -189,6 +193,8 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    /// Which cards the user has agreed to.
+    pub cards: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -286,6 +292,7 @@ pub struct App {
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
     agents: [AgentsOf; Maker::ALL.len()],
+    pub cards: crate::cards::Cards,
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
@@ -502,6 +509,7 @@ impl App {
             used_up: HashMap::new(),
             sources: vec![],
             agents: Default::default(),
+            cards: Default::default(),
             unanswered: None,
             blinks: Default::default(),
             hover: None,
@@ -600,6 +608,7 @@ impl App {
         // To the very end.
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
         a.watch_sources();
+        a.look_for_cards();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
@@ -792,9 +801,14 @@ impl App {
         let shown = |s: &Overlay, i| self.st.sharing(i, s.m.id).into_iter().any(&which);
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| shown(s, b.0)))
     }
+    /// The same for one of them, or its panel is open.
+    pub fn sees(&self, island: Island) -> bool {
+        self.shows(|i| i == island) || self.visible && self.panel() == Some(&What::Widget(island))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
+        self.look_at_cards();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -1132,6 +1146,8 @@ impl App {
                     self.after(Tick::Agents, self.pause());
                 }
             }
+            Tick::FindCards => self.look_for_cards(),
+            Tick::Cards => self.read_cards(),
             Tick::Update => {
                 if self.st.cfg.general.updates {
                     if !self.st.update.busy() {
@@ -1277,6 +1293,7 @@ impl App {
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
+                self.cards_awake();
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.device_came(3000);
                 self.power();
@@ -1290,6 +1307,7 @@ impl App {
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
+                    self.reread_cards(|_| true);
                     if self.st.cfg.alerts.any_agents() {
                         self.after(Tick::Agents, 0);
                     }
@@ -1935,6 +1953,10 @@ impl App {
             }
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),
+            Msg::Cards(found) => self.cards_found(found),
+            Msg::CardsChanged => self.after(Tick::FindCards, 1000),
+            Msg::CardNews(id) => self.card_news(id),
+            Msg::CardRead(r) => self.card_read(r),
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -2967,6 +2989,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Plugin(id)) => self.reread_cards(|i| i == *id),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -2986,6 +3009,7 @@ impl App {
                     self.st.fast_start = crate::install::fast_start();
                 }
                 self.st.claude_ready = crate::install::claude_ready();
+                self.look_again_for_cards();
             }
             _ => {}
         }
@@ -3107,6 +3131,7 @@ impl App {
         match what {
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
+            What::Menu(Menu::Agree(..)) => self.card_question(),
             _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
@@ -3826,6 +3851,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if let Some(agreed) = self.cards.agreed().filter(|_| u.cards) {
+            ok &= to.save(file(crate::cards::AGREED), agreed).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3842,6 +3870,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(crate::cards::AGREED) => u.cards = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);
