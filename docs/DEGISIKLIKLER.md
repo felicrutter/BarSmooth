@@ -2,6 +2,14 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.20
+
+Düzeltildi:
+
+- Dock'ta bir uygulamaya tek tıklama artık onun ilk açılan penceresini öne getirir. Her zaman üstte duran bir penceresi
+  (örneğin Firefox'un görüntü içinde görüntü videosu) varken önceden tıklama o pencereye gidiyor, tarayıcının kendisi
+  ancak ikinci tıklamada geliyordu.
+
 ## v0.7.1-bar.19
 
 Eklendi:
