@@ -2,6 +2,14 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.18
+
+Eklendi:
+
+- Ağ simgesine sağ tıklayınca Windows'taki gibi bir menü açılır: Ağ ayarları, Wi-Fi, VPN, Ağ Bağlantıları ve Uçak modu. Ses
+  simgesine sağ tıklayınca da Ses ayarları, Ses düzeyi karıştırıcısı ve Sesi kapat/aç gelir. Saatte ve diğer yerlerde yine
+  çubuğun menüsü açılır.
+
 ## v0.7.1-bar.17
 
 Değişti:
