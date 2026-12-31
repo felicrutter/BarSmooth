@@ -72,7 +72,8 @@ pub fn floats(st: &State, w: &What) -> bool {
         Island::Tray => true,
         _ => bar.floats(),
     };
-    panel_owner(w).is_some_and(beside) || *w == What::Start && st.cfg.search.start_at != StartAt::Pill
+    // The speed test is a small window of its own, above the bar: the island stays as it is, and so does the dock.
+    *w == What::Quick(Quick::Speed) || panel_owner(w).is_some_and(beside) || *w == What::Start && st.cfg.search.start_at != StartAt::Pill
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -1971,6 +1972,9 @@ mod tests {
                 assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
+            // The speed test never takes the place of the island, so the dock stays where it is.
+            assert!(floats(&st, &What::Quick(Quick::Speed)));
+            assert_eq!(grows_from(&st, &What::Quick(Quick::Speed)), None);
         }
     }
     #[test]
