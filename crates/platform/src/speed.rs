@@ -1,7 +1,8 @@
 //! How fast the connection is, measured against the speed test of Cloudflare. It runs only when somebody asks, and
 //! sends nothing but empty bytes: no name, no cookie.
 use crate::web::Handle;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::{ERROR_CANCELLED, E_FAIL};
@@ -30,31 +31,20 @@ pub struct Test {
     pub place: Option<String>,
 }
 
-/// The same steps as Cloudflare's own test, one after the other: downloads and uploads take turns, from small to large.
-/// What it cannot give is left out: more than 50 MB down it refuses.
-const STEPS: [(Phase, u64, usize); 11] = [
-    (Phase::Download, 100_000, 10),
-    (Phase::Download, 1_000_000, 8),
-    (Phase::Upload, 100_000, 8),
-    (Phase::Download, 10_000_000, 6),
-    (Phase::Upload, 1_000_000, 6),
-    (Phase::Download, 25_000_000, 4),
-    (Phase::Upload, 10_000_000, 4),
-    (Phase::Download, 50_000_000, 3),
-    (Phase::Upload, 25_000_000, 4),
-    (Phase::Upload, 50_000_000, 3),
-    (Phase::Download, 50_000_000, 2),
-];
-/// Once one of them takes that long, the larger ones of that way are not asked: they would say no more.
-const ENOUGH: Duration = Duration::from_secs(1);
-/// Shorter ones say more about the latency than about the speed.
-const SHORTEST: Duration = Duration::from_millis(10);
-/// No single question goes on much longer than that.
-const LONGEST: Duration = Duration::from_secs(12);
+/// As Ookla and the others: several connections at once, for one connection alone cannot fill a fast line. Not more,
+/// for Cloudflare turns away whoever asks too much.
+const STREAMS: usize = 4;
+/// How long each of the two ways is measured, and how much of the beginning is left out: a connection starts slowly.
+const SPELL: Duration = Duration::from_secs(8);
+const RAMP: Duration = Duration::from_millis(2000);
+/// What one question moves at most. Cloudflare refuses more than 50 MB down.
+const DOWN_SIZE: u64 = 50_000_000;
+const UP_SIZE: u64 = 25_000_000;
 /// As Cloudflare: one to make the connection, then twenty.
 const PINGS: usize = 20;
-/// How often the part under way is told.
+/// How often the part under way is told, and over how long the speed of that moment is counted.
 const TELL: Duration = Duration::from_millis(150);
+const MOMENT: Duration = Duration::from_millis(1000);
 
 /// Measures, telling `tell` how it goes, until it is done or `stop` is set. A stop is an error, `ERROR_CANCELLED`.
 pub fn run(stop: &AtomicBool, mut tell: impl FnMut(&Test)) -> Result<Test> {
@@ -82,43 +72,33 @@ pub fn run(stop: &AtomicBool, mut tell: impl FnMut(&Test)) -> Result<Test> {
         }
     }
     t.ping = median(&mut pings);
-    let ping = Duration::from_secs_f32(t.ping.unwrap_or(0.0) / 1000.0);
+    drop(s);
 
-    let (mut downs, mut ups) = (vec![], vec![]);
-    let (mut down_done, mut up_done) = (false, false);
-    let chunk = vec![b'0'; 256 * 1024];
-    for (way, size, times) in STEPS {
-        let done = if way == Phase::Download { &mut down_done } else { &mut up_done };
-        if *done {
-            continue;
-        }
+    // When Cloudflare turns one way away, the other is still measured; only when neither could be is it an error.
+    let mut failed = None;
+    for way in [Phase::Download, Phase::Upload] {
         t.phase = Some(way);
         t.now = 0.0;
         tell(&t);
-        for _ in 0..times {
-            let measured = if way == Phase::Download { down(&s, size, &mut t, &mut tell) } else { up(&s, size, ping, &chunk, &mut t, &mut tell) };
-            let nothing = downs.is_empty() && ups.is_empty();
-            let (rates, best) = if way == Phase::Download { (&mut downs, &mut t.down) } else { (&mut ups, &mut t.up) };
-            let (bytes, took, whole) = match measured {
-                Ok(m) => m,
-                // Without a first answer there is no test.
-                Err(e) if stopped(&e) || nothing => return Err(e),
-                // What has been measured is enough.
-                Err(_) => {
-                    *done = true;
-                    break;
-                }
-            };
-            if took >= SHORTEST && bytes > 0 {
-                rates.push(mbps(bytes, took));
-                *best = percentile(rates, 0.9);
-            }
+        let speed = match measure(stop, way, |now| {
+            t.now = now;
             tell(&t);
-            if !whole || took >= ENOUGH {
-                *done = true;
-                break;
+        }) {
+            Ok(speed) => speed,
+            Err(e) if stopped(&e) => return Err(e),
+            Err(e) => {
+                failed.get_or_insert(e);
+                None
             }
+        };
+        if way == Phase::Download {
+            t.down = speed;
+        } else {
+            t.up = speed;
         }
+    }
+    if let (None, None, Some(e)) = (t.down, t.up, failed) {
+        return Err(e);
     }
     t.phase = None;
     t.now = 0.0;
@@ -126,59 +106,91 @@ pub fn run(stop: &AtomicBool, mut tell: impl FnMut(&Test)) -> Result<Test> {
     Ok(t)
 }
 
-/// One download: how much came, from its first byte to its last, and whether it came whole.
-fn down(s: &Session, size: u64, t: &mut Test, tell: &mut impl FnMut(&Test)) -> Result<(u64, Duration, bool)> {
-    let r = s.request("GET", &format!("/__down?bytes={size}"))?;
-    s.send(&r, 0)?;
-    s.receive(&r)?;
-    let (from, mut got, mut told) = (Instant::now(), 0u64, Instant::now());
-    let cut = s.drain(&r, |n| {
-        got += n;
-        if told.elapsed() >= TELL {
-            told = Instant::now();
-            t.now = mbps(got, from.elapsed());
-            tell(t);
+/// One way, over all the connections at once: how much they moved together after the beginning, in megabits a second.
+fn measure(stop: &AtomicBool, way: Phase, mut now: impl FnMut(f32)) -> Result<Option<f32>> {
+    let moved = AtomicU64::new(0);
+    let end = AtomicBool::new(false);
+    let failed = Mutex::new(None);
+    let alive = AtomicUsize::new(STREAMS);
+    let samples = std::thread::scope(|scope| {
+        for _ in 0..STREAMS {
+            scope.spawn(|| {
+                if let Err(e) = stream(&end, way, &moved) {
+                    if !stopped(&e) {
+                        failed.lock().unwrap().get_or_insert(e);
+                    }
+                }
+                alive.fetch_sub(1, Ordering::Relaxed);
+            });
         }
-        if from.elapsed() > LONGEST {
-            return Err(E_FAIL.into());
+        let begun = Instant::now();
+        let mut samples = vec![(Duration::ZERO, 0u64)];
+        // Until the time is up, or every connection was turned away: what they moved until then is the answer.
+        while begun.elapsed() < SPELL && !stop.load(Ordering::Relaxed) && alive.load(Ordering::Relaxed) > 0 {
+            std::thread::sleep(TELL);
+            let at = (begun.elapsed(), moved.load(Ordering::Relaxed));
+            samples.push(at);
+            now(moment(&samples));
         }
-        Ok(())
+        end.store(true, Ordering::Relaxed);
+        samples
     });
-    if let Err(e) = &cut {
-        if stopped(e) {
-            return Err(e.clone());
-        }
+    if stop.load(Ordering::Relaxed) {
+        return Err(ERROR_CANCELLED.into());
     }
-    Ok((got, from.elapsed(), cut.is_ok()))
+    match (after_ramp(&samples), failed.into_inner().unwrap()) {
+        (None, Some(e)) => Err(e),
+        (speed, _) => Ok(speed),
+    }
 }
 
-/// One upload: how much went, in the time the server says it took to take it in.
-fn up(s: &Session, size: u64, ping: Duration, chunk: &[u8], t: &mut Test, tell: &mut impl FnMut(&Test)) -> Result<(u64, Duration, bool)> {
-    let from = Instant::now();
-    let r = s.request("POST", "/__up")?;
-    unsafe { WinHttpAddRequestHeaders(r.0, &"Content-Type: text/plain".encode_utf16().collect::<Vec<_>>(), WINHTTP_ADDREQ_FLAG_ADD)? };
-    s.send(&r, size as u32)?;
-    let (mut sent, mut told) = (0u64, Instant::now());
-    while sent < size {
-        s.stopped()?;
-        if from.elapsed() > LONGEST {
-            return Ok((sent, from.elapsed().saturating_sub(ping), false));
-        }
-        let n = chunk.len().min((size - sent) as usize);
-        let mut w = 0;
-        unsafe { WinHttpWriteData(r.0, Some(chunk.as_ptr() as _), n as u32, &mut w)? };
-        sent += w as u64;
-        if told.elapsed() >= TELL {
-            told = Instant::now();
-            t.now = mbps(sent, from.elapsed());
-            tell(t);
+/// One connection, asking again and again until `end`, adding what it moves to `moved`.
+fn stream(end: &AtomicBool, way: Phase, moved: &AtomicU64) -> Result<()> {
+    let s = Session::open(end)?;
+    let chunk = vec![b'0'; 256 * 1024];
+    loop {
+        if way == Phase::Download {
+            let r = s.request("GET", &format!("/__down?bytes={DOWN_SIZE}"))?;
+            s.send(&r, 0)?;
+            s.receive(&r)?;
+            s.drain(&r, |n| {
+                moved.fetch_add(n, Ordering::Relaxed);
+                Ok(())
+            })?;
+        } else {
+            let r = s.request("POST", "/__up")?;
+            unsafe { WinHttpAddRequestHeaders(r.0, &"Content-Type: text/plain".encode_utf16().collect::<Vec<_>>(), WINHTTP_ADDREQ_FLAG_ADD)? };
+            s.send(&r, UP_SIZE as u32)?;
+            let mut sent = 0u64;
+            while sent < UP_SIZE {
+                s.stopped()?;
+                let n = chunk.len().min((UP_SIZE - sent) as usize);
+                let mut w = 0;
+                unsafe { WinHttpWriteData(r.0, Some(chunk.as_ptr() as _), n as u32, &mut w)? };
+                sent += w as u64;
+                moved.fetch_add(w as u64, Ordering::Relaxed);
+            }
+            s.receive(&r)?;
+            s.drain(&r, |_| Ok(()))?;
         }
     }
-    s.receive(&r)?;
-    // Without the server's word, the answer comes a ping after the last byte.
-    let took = server_time(&r).filter(|d| !d.is_zero()).unwrap_or_else(|| from.elapsed().saturating_sub(ping));
-    s.drain(&r, |_| Ok(()))?;
-    Ok((sent, took.max(Duration::from_millis(1)), true))
+}
+
+/// The speed of the last moment, for the gauge.
+fn moment(samples: &[(Duration, u64)]) -> f32 {
+    let Some(&(at, bytes)) = samples.last() else { return 0.0 };
+    let before = samples.iter().rev().find(|s| at - s.0 >= MOMENT).or(samples.first()).copied().unwrap_or_default();
+    if at <= before.0 {
+        return 0.0;
+    }
+    mbps(bytes - before.1, at - before.0)
+}
+/// The speed after the beginning, when the connections have come up to speed. A test that was too short to get
+/// there says what it has.
+fn after_ramp(samples: &[(Duration, u64)]) -> Option<f32> {
+    let &(at, bytes) = samples.last()?;
+    let from = samples.iter().find(|s| s.0 >= RAMP).filter(|s| at > s.0).or(samples.first()).copied()?;
+    (at > from.0 && bytes > from.1).then(|| mbps(bytes - from.1, at - from.0))
 }
 
 /// The test was stopped by whoever started it.
@@ -268,14 +280,6 @@ fn median(v: &mut [f32]) -> Option<f32> {
     let m = v.len() / 2;
     Some(if v.len().is_multiple_of(2) { (v[m - 1] + v[m]) / 2.0 } else { v[m] })
 }
-/// The value that `p` of them are no more than, between the two nearest, as Cloudflare counts it.
-fn percentile(v: &[f32], p: f32) -> Option<f32> {
-    let mut v = v.to_vec();
-    v.sort_by(f32::total_cmp);
-    let at = (v.len().checked_sub(1)? as f32) * p;
-    let (lo, hi) = (at.floor() as usize, at.ceil() as usize);
-    Some(v[lo] + (v[hi] - v[lo]) * (at - lo as f32))
-}
 /// What the server says it spent on a question: `Server-Timing: cfSpeedEdge;dur=2, cfSpeedWorker;dur=533`. For an
 /// upload, that is how long it took to take in the body.
 fn server_time(r: &Handle) -> Option<Duration> {
@@ -311,13 +315,20 @@ mod tests {
         assert_eq!(median(&mut [40.0, 10.0, 20.0, 30.0]), Some(25.0));
     }
     #[test]
-    fn the_quick_ones_say_the_speed() {
-        assert_eq!(percentile(&[], 0.9), None);
-        assert_eq!(percentile(&[50.0], 0.9), Some(50.0));
-        let r = percentile(&[10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0], 0.9).unwrap();
-        assert!((r - 100.0).abs() < 0.01, "{r}");
-        let r = percentile(&[100.0, 300.0], 0.9).unwrap();
-        assert!((r - 280.0).abs() < 0.01, "{r}");
+    fn the_beginning_is_left_out() {
+        let ms = Duration::from_millis;
+        assert_eq!(after_ramp(&[]), None);
+        assert_eq!(after_ramp(&[(ms(0), 0)]), None);
+        // Slow for two seconds, then 100 MB a second.
+        let s = [(ms(0), 0), (ms(1000), 1_000_000), (ms(2000), 2_000_000), (ms(3000), 102_000_000), (ms(4000), 202_000_000)];
+        let r = after_ramp(&s).unwrap();
+        assert!((r - 800.0).abs() < 0.01, "{r}");
+        // Stopped early: what there is.
+        let r = after_ramp(&s[..2]).unwrap();
+        assert!((r - 8.0).abs() < 0.01, "{r}");
+        let r = moment(&s);
+        assert!((r - 800.0).abs() < 0.01, "{r}");
+        assert_eq!(moment(&s[..1]), 0.0);
     }
     #[test]
     fn the_server_says_how_long_it_took() {
@@ -325,17 +336,6 @@ mod tests {
         assert_eq!(timing("cfRequestDuration;dur=12.5"), Some(12.5));
         assert_eq!(timing(r#"cfL4;desc="?proto=TCP&rtt=15311""#), None);
         assert_eq!(timing(""), None);
-    }
-    #[test]
-    fn downloads_and_uploads_take_turns_from_small_to_large() {
-        let ways: Vec<_> = STEPS.iter().map(|s| s.0).collect();
-        assert_eq!(ways.iter().position(|w| *w == Phase::Upload), Some(2));
-        assert!(ways.windows(2).any(|w| w == [Phase::Upload, Phase::Download]), "back to downloading after an upload");
-        for way in [Phase::Download, Phase::Upload] {
-            let sizes: Vec<_> = STEPS.iter().filter(|s| s.0 == way).map(|s| s.1).collect();
-            assert!(sizes.windows(2).all(|w| w[0] <= w[1]), "{sizes:?}");
-            assert!(sizes.iter().all(|s| *s <= 50_000_000), "Cloudflare refuses more");
-        }
     }
     #[test]
     fn a_stop_is_told_apart() {

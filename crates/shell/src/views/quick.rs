@@ -722,7 +722,7 @@ fn speed(ui: &mut Ui, mut a: Rect) {
     let g = a.cut_top(150.0);
     let (cx, cy, radius) = (g.cx(), g.y + 100.0, 86.0);
     ui.p.arc(cx, cy, radius, 10.0, 0.75, 1.25, c.track);
-    let done = !s.busy && t.down.is_some();
+    let done = !s.busy && (t.down.is_some() || t.up.is_some());
     let (value, unit, at) = match t.phase {
         Some(Phase::Latency) => (format!("{:.0}", t.now), "ms", 0.0),
         Some(_) => (mbps(t.now), tr("Mbps"), on_gauge(t.now)),
@@ -766,7 +766,7 @@ fn speed(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(12.0);
 
-    let (label, act) = match (s.busy, t.down.is_some() || s.failed.is_some()) {
+    let (label, act) = match (s.busy, done || s.failed.is_some()) {
         (true, _) => (tr("Stop"), Act::Speed(false)),
         (false, true) => (tr("Test again"), Act::Speed(true)),
         (false, false) => (tr("Begin"), Act::Speed(true)),
