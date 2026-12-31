@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.16
+
+Düzeltildi:
+
+- Ses, parlaklık ya da klavye değişirken bildirim gelince kapsül artık bildirimi silip eski tam ses görünümüne geçmez. Yer
+  varsa bildirimin yazısı kısalır ve değişiklik yanında görünür; yoksa bildirim olduğu gibi kalır.
+
 ## v0.7.1-bar.15
 
 Düzeltildi:

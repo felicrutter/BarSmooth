@@ -1323,7 +1323,9 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
         let whole = long(0.0);
         let short = long(part);
         if short + part > whole + 0.5 {
-            return says(f, st, ctx, what, whole, 0.0, 0.0);
+            // News is not put away for it: a notification, a code or a screenshot stays as it is, and the rest says what has changed.
+            let news = matches!(now, Pill::Toast | Pill::Code | Pill::Shot);
+            return if news { says(f, st, ctx, now, wide, 0.0, 0.0) } else { says(f, st, ctx, what, whole, 0.0, 0.0) };
         }
         give = part;
         // Where the words and the wave went as a whole, the pill keeps its length with room in place of them.
@@ -1661,6 +1663,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
             let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             let extra = super::note::extra(f.sh, t);
             let w = fit(w, 111.0 + if file.is_some() { 30.0 } else { 0.0 } + extra.as_ref().map_or(0.0, |e| e.3 + 6.0));
+            // What has just changed beside it takes from the words, as far as they can still be read.
+            let w = if give > 0.0 { (w - give).max(60.0).min(w) } else { w };
             f.add(w, |ui, r| {
                 ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
@@ -2351,6 +2355,44 @@ mod tests {
             pill(&mut real, &st, ctx);
             assert!((real.x.ceil() - whole).abs() < 1.0, "the pill keeps its length at {volume}: {} != {whole}", real.x);
         }
+    }
+    #[test]
+    fn a_notification_in_a_pill_without_room_makes_room_for_what_has_just_changed() {
+        use super::*;
+        use crate::state::{To, Toast};
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut ctx = crate::ui::tests::screen(1440.0);
+        ctx.w = 2560.0;
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        st.cfg.pill.changes_at = ChangesAt::InsideRight;
+        let soon = Instant::now() + Duration::from_secs(60);
+        let note = smooth_platform::notify::Note {
+            id: 1,
+            app: "Mail".into(),
+            aumid: String::new(),
+            title: "A letter from a friend of many years".into(),
+            body: "Are you coming over tonight, or shall we meet in town?".into(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.toast = Some(Toast { note, until: soon, to: To::Sender });
+        let whole = pill_width(&st, &sh, ctx);
+        (st.volume_until, st.moment_on) = (Some(soon), Some(ctx.monitor));
+        st.cramped.set(Some(ctx.monitor));
+        assert_eq!((st.pill(ctx.monitor), st.inside(ctx.monitor)), (Pill::Toast, Some(Pill::Volume)));
+        let part = inside_width(&st, &sh, ctx);
+        let mut dry = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+        says(&mut dry, &st, ctx, Pill::Toast, 0.0, 0.0, part);
+        assert!(dry.x.ceil() + part <= whole + 0.5, "the words of the notification give way: {} + {part} > {whole}", dry.x);
+        let mut real = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+        pill(&mut real, &st, ctx);
+        assert!((real.x.ceil() - whole).abs() < 1.0, "the pill keeps its length: {} != {whole}", real.x);
     }
     #[test]
     fn what_has_just_changed_is_said_short_inside_the_pill() {
