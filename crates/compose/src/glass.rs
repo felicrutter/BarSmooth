@@ -279,6 +279,11 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// Without the line around it: for glass that is a whole window, whose outline Windows draws.
+    pub fn rimless(&self) -> Result<()> {
+        self.rim.SetIsVisible(false)
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;

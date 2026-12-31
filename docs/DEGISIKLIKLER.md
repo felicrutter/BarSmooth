@@ -11,6 +11,16 @@ Yeni:
   gösteriyorsa onu) göstermeye devam eder ve genişliği değişmez; değişiklik kapsülün hemen yanındaki küçük ayrı bir panelde kısa
   süre görünür, sonra kendiliğinden kaybolur. Panel yalnızca kullanılan ekranda çıkar, tıklamaları altındakine bırakır ve açık
   panelleri kapatmaz. Varsayılan olarak kapalıdır.
+- Ayarlar artık diğer uygulamalar gibi kendi penceresinde açılır. Sağ üstte Windows 11'deki gibi simge durumuna küçültme, ekranı
+  kaplama ve kapatma düğmeleri vardır; Alt+Boşluk ve başlığa sağ tıklama Windows'un pencere menüsünü açar. Başlığa çift tıklamak,
+  Win+ok tuşları, kenara sürükleyip yerleştirme ve ekranı kapla düğmesinin üstünde açılan yerleşim seçenekleri Windows'taki gibi
+  çalışır. Pencere Alt+Tab'da ve Win+Tab'da görünür, ekranlar arasında sürüklenebilir; her ekrandaki yeri ve ekranı kaplayıp
+  kaplamadığı hatırlanır.
+- Ayarlar açıkken çubukta dişli simgesiyle kendi "Ayarlar" girdisi olur. Tıklamak pencereyi öne getirir, küçültür ya da geri açar;
+  önizlemesi ve "Pencereyi kapat" menüsü vardır.
+- Ayarlar yanlışlıkla kapanmaz: yalnızca kapatma düğmesi, Alt+F4, çubuktaki "Pencereyi kapat" ve pencere menüsündeki "Kapat" kapatır.
+  Esc artık pencereyi kapatmaz, yalnızca aramayı bitirir veya açık menüyü kapatır. Dosya seçme penceresi, bir bağlantı, video ya da
+  oyun ayarları artık kapatmaz; ayarları yeniden açmak (ayar düğmesi, tepsi, arama) pencereyi istenen sayfada öne getirir.
 
 ## v0.7.1-bar.9
 

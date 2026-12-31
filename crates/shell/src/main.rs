@@ -5,6 +5,7 @@ mod ask;
 mod cards;
 mod clips;
 mod drop;
+mod frame;
 mod guard;
 mod icons;
 mod input;

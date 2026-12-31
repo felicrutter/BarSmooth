@@ -235,17 +235,32 @@ or closed. It lies below an open panel, like a card. It ends at the time of the 
 
 ## The settings
 
-At most one panel is open at a time, and it closes when something else is clicked. The settings are not one of them (`Shown::settings`): they
-stay while panels, Start and menus come and go, until their close button, Esc while they have the keyboard, or whatever opened them once more.
-Only a file dialog, a link in them, a video or a game over the whole screen puts them away, as they would lie on top of it.
+The settings are a window of their own, next to all others (`shell/frame.rs`): not on top, in Alt+Tab, Win+Tab and on our bar, with the minimize,
+maximize and close buttons at the top right and the menu of Windows on Alt+Space and on a right click of the strip at the top. Only their close button,
+Alt+F4, *Close window* on the bar and *Close* in that menu close them. Esc ends a search or a menu in them and leaves the window. Asking for them again,
+from the bar, the tray, the search or the command line, brings the window to the front on the page asked for, also back from the bar. A file
+dialog belongs to the window while they ask for it, and stays on top of it; while it is open the window does not close.
 
-They lie above the islands at rest and below every panel, so they are among the carriers of the bar and go back on top of those when a panel
-has closed (`Overlay::layers` is the same order for clicks and screen readers). A panel borrows the keyboard and gives it back to them. They
-hand it to the window that had it before (`App::settings_keys`).
+Nothing else draws them: the page is the same surface as before, made by the overlay of the screen the window is on (`Overlay::settings`), in its
+units, and hung into the window's own composition target. There is no second renderer and no copy. When the window moves to another screen the
+surface goes to that overlay, with its page and how far it was scrolled; Windows gives the window its size there (`WM_DPICHANGED`). Only a screen with
+a bar has an overlay, so on one without the nearest one draws, at its scale.
 
-Dragged to another screen they change over to its windows, with their page and how far it was scrolled, as soon as the pointer is there. They are
-never on two screens at once, because each has a scale of its own. The pointer holds them at the same part of their size (`layout::hanging`). Only a
-screen with a bar has windows of ours, so they cannot go to one without.
+Windows asks which part of the window is where (`WM_NCHITTEST`), and the answer is `core/frame.rs` (`Chrome::part`): the strip at the top moves the
+window and has its menu, except where its buttons and the search field are; the maximize button says `HTMAXBUTTON`, so the layouts of Windows open on
+it; the rest is ours. Moving, double clicks on the strip, Win+arrows and snapping to an edge are Windows' own. Only stretching by the edges and corners
+is ours, because there is no frame to take: the window has none, apart from its shadow and rounded corners. A window that fills the screen is dragged
+smaller by us first, under the pointer at the same part of its width (`frame::restored_under`), and then handed to Windows to move.
+
+Where they are and whether they fill the screen is kept for each screen (`general.settings_places`, by the name of the screen), their size once for
+all, and only what they were before Windows arranged them. The next time they open on the screen of what opened them, where they were there and
+kept on it (`frame::placed`), or in the middle.
+
+The bar lists them as the app `Smooth.Settings` with a gear, named *Settings*, and never as part of Smooth: the window has that app id
+(`PKEY_AppUserModel_ID`) and of our windows only this one is listed (`core/frame.rs::listed`). Its menu is *Close window* alone, and starting it
+opens the settings. Our panels, Start, menus, islands and what has just changed beside the pill lie above it, as above any window, also when
+it fills the screen: it is ours and so never full screen (`wins::fullscreen`). A panel borrows the keyboard from it and gives it back.
+Nothing in it runs while it is left alone; when Smooth goes, so does the window, and with Smooth killed Windows takes it away.
 
 ## Handing on the keyboard
 

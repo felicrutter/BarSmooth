@@ -337,8 +337,6 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     /// When a button of the mouse went down on our glass.
     pub pressed_at: Instant,
-    /// The last press on the edge of the settings: where, and when.
-    pub rim_pressed: Option<((i32, i32), Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -350,10 +348,16 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
-    /// The settings have the keyboard, or get it back from a panel.
-    pub settings_keys: bool,
-    /// The page of the settings that was asked for last from outside. Asking for it again closes them.
-    pub settings_asked: Option<Page>,
+    /// The window of the settings while they are open, on the screen or on the bar.
+    pub frame: Option<crate::frame::Window>,
+    /// It is made and waits for its first picture before it shows: whether it fills the screen then.
+    frame_waits: Option<bool>,
+    /// The pointer is on the settings window, not on the glass of a screen.
+    pub within: bool,
+    /// The last press on an edge of the settings window: where, and when.
+    pub rim_pressed: Option<((i32, i32), Instant)>,
+    /// How far down the settings were while no screen draws them.
+    carried: Option<f32>,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -544,15 +548,17 @@ impl App {
             steps: Default::default(),
             flipped: None,
             pressed_at: Instant::now(),
-            rim_pressed: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
             before: 0,
-            settings_keys: false,
-            settings_asked: None,
+            frame: None,
+            frame_waits: None,
+            within: false,
+            rim_pressed: None,
+            carried: None,
             passing: None,
             arrivals: vec![],
             active: false,
@@ -800,6 +806,7 @@ impl App {
         self.check_focus();
         self.demand();
         self.aim();
+        self.dress_frame();
         crate::uia::publish(self);
     }
 
@@ -1037,7 +1044,7 @@ impl App {
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
-                    if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && !self.settings_keys && wins::exists(p.before) {
+                    if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
                         wins::activate(p.before);
                     }
                 }
@@ -1245,17 +1252,13 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::Active(h, on) if self.frame.as_ref().is_some_and(|f| f.hwnd == h) => self.frame_active(on),
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
                 self.active = on;
                 let to_another = !on && !self.screens.iter().any(|s| s.input == wins::foreground());
-                if on && self.shown.menu.is_none() && self.passing.is_none() {
-                    self.settings_keys |= self.settings_face() && self.shown.settings.as_ref().and_then(|p| self.screen(p.monitor)).is_some_and(|s| s.input == h);
-                } else if to_another {
-                    self.settings_keys = false;
-                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1396,6 +1399,8 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Framed => self.framed(),
+            Ev::Close => self.close_settings(),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -2189,6 +2194,11 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             self.unstyled |= s.restyle(&self.st, self.motion, solid, wall).is_err();
         }
+        // Its frame is drawn by Windows, in the colours and the language of the settings.
+        if let Some(f) = &self.frame {
+            self.unstyled |= f.theme(&self.gfx, self.st.pal.dark, self.st.pal.solid).is_err();
+            f.title(tr("Settings"));
+        }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
@@ -2216,6 +2226,10 @@ impl App {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
+        // The settings window stays, and gets its page again from the screen it is on.
+        if let Some(at) = self.screens.iter_mut().filter_map(|s| s.drop_settings()).last() {
+            self.carried = Some(at);
+        }
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
@@ -2273,7 +2287,6 @@ impl App {
     pub fn start_over(&mut self) {
         self.end_peek();
         let settings = self.shown.settings.take();
-        self.settings_keys = false;
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
@@ -2301,6 +2314,7 @@ impl App {
         }
         // Their screen may be gone, or have no bar any more.
         self.shown.settings = settings.map(|p| Panel { monitor: if self.screen(p.monitor).is_some() { p.monitor } else { self.st.main }, ..p });
+        self.framed();
         self.wallpaper();
         self.look_around();
     }
@@ -2536,7 +2550,10 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
-        let all = self.lister.list(on_bar || in_switcher);
+        let me = std::process::id();
+        // Of our own windows only the settings have a place on the bar, as an app of their own. A question of Windows
+        // that belongs to them, such as which file to open, goes with them.
+        let all: Vec<_> = self.lister.list(on_bar || in_switcher).into_iter().filter(|(w, _)| w.pid != me || smooth_core::frame::listed(&w.aumid).is_some()).collect();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
@@ -2544,7 +2561,8 @@ impl App {
         let mut owner = HashMap::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            let ours = smooth_core::frame::listed(&w.aumid).filter(|_| w.pid == me);
+            let own = ours.or_else(|| smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps)).map(str::to_string);
             // The profiles of a browser stay apart, as soon as they say what they are.
             let mut profile = |app: &str| {
                 if smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
@@ -2643,8 +2661,7 @@ impl App {
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
-        let front =
-            if self.game && (self.panel().is_some() || self.shown.settings.is_some()) && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
@@ -2708,12 +2725,6 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        let begins = changed && self.game;
-        let over = |m: isize| self.covered.contains(&m) && wins::fullscreen(front) == Some(m) || begins && taken(&self.covered, m);
-        if self.shown.settings.as_ref().is_some_and(|p| over(p.monitor)) {
-            self.close_settings(false);
-        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -2737,7 +2748,9 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            let settings = self.shown.settings.as_ref().is_some_and(|p| p.monitor == id);
+            // The settings are a window of their own, but their menus and their tips are drawn here.
+            let tip = self.shown.tip.as_ref().is_some_and(|p| p.monitor == id);
+            let settings = self.shown.settings.as_ref().is_some_and(|p| p.monitor == id) && (menu || tip);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -2929,24 +2942,128 @@ impl App {
             }
         }
     }
-    /// They stand next to the panels: whatever led to them closes, and what opens later leaves them where they are.
-    fn open_settings(&mut self, what: What, monitor: Option<isize>) {
-        let there = self.shown.settings.as_ref().or(self.shown.panel.as_ref()).map(|p| p.monitor);
-        let open = self.shown.settings.is_some();
-        self.close_beside();
+    /// The screen that draws the settings: the one their window is on, as far as it has a bar.
+    pub fn settings_screen(&self) -> Option<usize> {
+        let m = self.shown.settings.as_ref()?.monitor;
+        self.screens.iter().position(|s| s.m.id == m)
+    }
+    /// They are a window of their own, next to all others, and whatever led to them closes. Asking for them again brings that
+    /// window to the front on the page asked for, also back from the bar.
+    pub fn open_settings(&mut self, what: What, monitor: Option<isize>) {
+        let monitor = monitor.or(self.shown.panel.as_ref().map(|p| p.monitor)).filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.here());
+        self.close(false);
         self.cancel(Tick::Unhover);
-        let monitor = there.filter(|_| open).or(monitor).or(there).filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.here());
-        self.shown.settings = Some(Panel { what: what.clone(), monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
-        // Before the keyboard: a hidden window cannot have it.
-        self.leave_to_game();
         self.passing = None;
-        self.st.monitor = monitor;
         self.show_focus(None);
         self.set_field(None);
+        self.dirty |= topic::VIEW;
+        let Some(p) = self.shown.settings.as_mut() else { return self.make_frame(what, monitor) };
+        p.what = what.clone();
         // Choosing the page that is there already ends a search for a setting.
         self.prepare(&what);
-        self.dirty |= topic::VIEW;
         self.settings_to_front();
+    }
+    /// Their window, where it was left on that screen. It shows once their page is painted.
+    fn make_frame(&mut self, what: What, monitor: isize) {
+        let Some(k) = self.screen(monitor).map(|s| s.scale) else { return };
+        let kept = self.place_key(monitor).and_then(|key| self.st.cfg.general.settings_places.get(&key).copied());
+        let [w, h] = self.st.cfg.general.settings_size;
+        let r = smooth_core::frame::placed((w * k, h * k), kept.map(|p| (p.at[0] * k, p.at[1] * k)), crate::frame::room(monitor));
+        let f = match crate::frame::Window::new(&self.gfx, crate::frame::whole(r), self.st.pal.dark, self.st.pal.solid) {
+            Ok(f) => f,
+            Err(e) => return self.say(tr("That did not work"), &e.message()),
+        };
+        (self.frame, self.frame_waits) = (Some(f), Some(kept.is_some_and(|p| p.maximized)));
+        self.shown.settings = Some(Panel { what: what.clone(), monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
+        self.st.monitor = monitor;
+        self.prepare(&what);
+        self.framed();
+        self.leave_to_game();
+    }
+    /// What a screen is called among the places the settings window was left at.
+    fn place_key(&self, monitor: isize) -> Option<String> {
+        self.st.displays.iter().find(|d| d.monitor == monitor).map(|d| d.key.clone()).filter(|k| !k.is_empty())
+    }
+    /// The settings window moved, changed its size, came back from the bar or went to another screen: their page follows it,
+    /// drawn by the screen it is on now. Where it was left there is remembered.
+    pub fn framed(&mut self) {
+        // The bar hears nothing of the windows of Smooth itself.
+        self.after(Tick::Windows, 40);
+        let Some(f) = self.frame.as_ref().filter(|f| !f.minimized()) else { return };
+        let c = f.client();
+        let under = util::monitor_at((c.left + c.right) / 2, (c.top + c.bottom) / 2);
+        let was = self.settings_screen();
+        let Some(n) = self.screens.iter().position(|s| s.m.id == under).or(was).or((!self.screens.is_empty()).then_some(0)) else { return };
+        if was != Some(n) || !self.screens[n].holds_settings() {
+            let (holder, scroll) = (f.holder.clone(), self.screens.iter_mut().filter_map(|s| s.drop_settings()).last().or(self.carried.take()));
+            self.screens[n].hold_settings(holder, scroll);
+            self.show_focus(None);
+            self.st.monitor = self.screens[n].m.id;
+        }
+        let Some(f) = &self.frame else { return };
+        let s = &self.screens[n];
+        let (k, m) = (s.scale, s.m.id);
+        let (x, y, w, h) = ((c.left - s.m.x) as f32, (c.top - s.m.y) as f32, (c.right - c.left) as f32, (c.bottom - c.top) as f32);
+        let _ = f.hang(-x, -y);
+        let from = rect(x / k, y / k, w / k, h / k);
+        if let Some(p) = &mut self.shown.settings {
+            (p.monitor, p.from) = (m, from);
+        }
+        let (maximized, arranged) = (f.maximized(), f.arranged());
+        self.st.settings_max = maximized;
+        self.dirty |= topic::VIEW;
+        self.leave_to_game();
+        if !matches!(self.grab, crate::input::Grab::None) {
+            return;
+        }
+        let Some(key) = self.place_key(m) else { return };
+        let room = crate::frame::room(m);
+        let g = &mut self.st.cfg.general;
+        let was = (g.settings_places.get(&key).copied(), g.settings_size);
+        let place = g.settings_places.entry(key).or_default();
+        place.maximized = maximized;
+        // In a half of the screen it is where Windows put it, and only for now.
+        if !arranged {
+            place.at = [((c.left as f32 - room.x) / k).round(), ((c.top as f32 - room.y) / k).round()];
+            g.settings_size = [from.w.round(), from.h.round()];
+        }
+        if (Some(*place), g.settings_size) != was {
+            self.unsaved.config = true;
+            self.later(Tick::Save, 400);
+        }
+    }
+    /// Tell Windows where the title, the buttons and the edges of the settings window are, now that they are painted, and
+    /// show it the first time.
+    fn dress_frame(&mut self) {
+        let (Some(f), Some(n), Some(p)) = (&self.frame, self.settings_screen(), &self.shown.settings) else { return };
+        let s = &self.screens[n];
+        let k = s.scale;
+        let px = |r: Rect| rect(r.x * k, r.y * k, r.w * k, r.h * k);
+        let spots = s.settings_spots();
+        let caption = crate::views::settings::TITLE * k;
+        let [w, h] = smooth_core::config::General::SETTINGS_MIN;
+        win::least((w * k).round() as i32, (h * k).round() as i32);
+        win::chrome(smooth_core::frame::Chrome {
+            size: (p.from.w * k, p.from.h * k),
+            caption,
+            rim: if f.maximized() { 0.0 } else { (crate::views::settings::EDGE * k).round() },
+            holes: spots.iter().map(|(r, _)| px(*r)).filter(|r| r.y < caption).collect(),
+            maximize: spots.iter().find(|(_, a)| matches!(a, Act::Maximize)).map(|(r, _)| px(*r)),
+        });
+        if s.holds_settings() {
+            if let Some(maximized) = self.frame_waits.take() {
+                f.show(maximized, !self.run.hands_off);
+            }
+        }
+    }
+    /// Their window has the keyboard, or has lost it.
+    fn frame_active(&mut self, on: bool) {
+        self.after(Tick::Windows, 40);
+        // What is typed now goes elsewhere. A menu or a panel of ours gives it back.
+        if !on && self.settings_face() && !self.screens.iter().any(|s| s.input == wins::foreground()) {
+            self.set_field(None);
+            self.show_focus(None);
+        }
     }
     /// Close the panel for something else of ours, so the keyboard goes back to the same window, only later.
     pub fn close_beside(&mut self) {
@@ -2954,20 +3071,21 @@ impl App {
         self.close(false);
         self.before = before;
     }
+    /// Bring their window to the front with the keyboard, back from the bar if it was there.
     pub fn settings_to_front(&mut self) {
-        let Some(monitor) = self.shown.settings.as_ref().map(|p| p.monitor) else { return };
-        self.settings_keys = true;
-        self.take_keyboard(monitor);
-    }
-    /// Their close button, Esc while they have the keyboard, or what opened them. Nothing else closes them, but what covers
-    /// the whole screen.
-    pub fn close_settings(&mut self, back: bool) {
-        if self.shown.settings.is_none() {
-            return;
+        match &self.frame {
+            Some(f) if self.frame_waits.is_none() && !self.run.hands_off && (f.minimized() || !f.focused()) => f.front(),
+            _ => {}
         }
-        if matches!(self.grab, crate::input::Grab::Sheet(..) | crate::input::Grab::Size { .. }) {
+    }
+    /// Their window closes: by its close button, Alt+F4, the menu of its title or its entry on the bar. Nothing else closes it.
+    pub fn close_settings(&mut self) {
+        if matches!(self.grab, crate::input::Grab::Size { .. } | crate::input::Grab::Caption { .. }) {
             win::capture(None);
             self.grab = crate::input::Grab::None;
+        }
+        if self.shown.settings.is_none() && self.frame.is_none() {
+            return;
         }
         // One of their menus goes with them, but what is typed into a panel next to them stays.
         if self.settings_face() {
@@ -2976,15 +3094,22 @@ impl App {
             self.show_focus(None);
         }
         self.shown.settings = None;
-        (self.settings_keys, self.settings_asked, self.st.only) = (false, None, None);
+        self.st.only = None;
+        for s in &mut self.screens {
+            s.drop_settings();
+        }
+        if matches!(self.hover, Some((_, Slot::Settings, _))) {
+            self.hover = None;
+        }
+        // Windows gives the keyboard to the window below it.
+        if let Some(f) = self.frame.take() {
+            crate::uia::forget(f.hwnd);
+        }
+        (self.frame_waits, self.carried, self.within) = (None, None, false);
+        (self.st.close_hot, self.st.settings_max) = (false, false);
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
-        if self.shown.panel.is_none() || self.soft {
-            if back {
-                self.hand_back();
-            }
-            self.before = 0;
-        }
+        self.after(Tick::Windows, 40);
         self.leave_to_game();
     }
     /// Whether what is typed is for the settings: they are open, and no panel is that would have the keyboard.
@@ -3152,7 +3277,7 @@ impl App {
         self.later(Tick::Trim, 5000);
         if back {
             self.hand_back();
-        } else if !self.settings_keys {
+        } else {
             self.before = 0;
         }
         self.leave_to_game();
@@ -3176,13 +3301,6 @@ impl App {
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
-        if let Some(h) = self.shown.settings.as_ref().filter(|_| self.settings_keys).and_then(|p| self.screen(p.monitor)).map(|s| s.input) {
-            // It was with the settings, and their turn to give it back comes later.
-            if mine != h && self.screens.iter().any(|s| s.input == mine) {
-                win::focus(h);
-            }
-            return;
-        }
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
@@ -3790,12 +3908,9 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
-            let (open, keys) = (self.shown.panel.clone(), self.settings_keys);
+            // The settings window stays where it is, with the keyboard if it had it.
+            let open = self.shown.panel.clone();
             self.start_over();
-            // Stay in the settings while trying things out.
-            if keys {
-                self.settings_to_front();
-            }
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
@@ -4002,6 +4117,8 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        // The settings window goes first: what it shows belongs to the screens.
+        self.frame = None;
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

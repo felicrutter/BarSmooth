@@ -233,6 +233,93 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
+/// A sign of the icon font, white on a grey tile: the picture of a window of ours that has no program of its own to take one
+/// from. `size` pixels square.
+pub fn sign(glyph: char, size: u32) -> Option<Pixels> {
+    let n = size.clamp(8, 512) as i32;
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let Ok(b) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
+        let old = SelectObject(dc, b.into());
+        let mut found = None;
+        // GDI quietly takes another font for one that is not there.
+        for name in ["Segoe Fluent Icons", "Segoe MDL2 Assets"] {
+            let font = CreateFontW(-(n * 9 / 16), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, &HSTRING::from(name));
+            let before = SelectObject(dc, font.into());
+            let mut face = [0u16; 64];
+            let len = GetTextFaceW(dc, Some(&mut face)).max(1) as usize - 1;
+            if String::from_utf16_lossy(&face[..len.min(63)]) == name {
+                found = Some((font, before));
+                break;
+            }
+            SelectObject(dc, before);
+            let _ = DeleteObject(font.into());
+        }
+        let mut out = None;
+        if let Some((font, before)) = found {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, COLORREF(0xFFFFFF));
+            let mut r = RECT { left: 0, top: 0, right: n, bottom: n };
+            let mut text: Vec<u16> = glyph.encode_utf16(&mut [0; 2]).to_vec();
+            DrawTextW(dc, &mut text, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            let _ = GdiFlush();
+            let drawn = std::slice::from_raw_parts(bits as *const u8, (n * n * 4) as usize);
+            out = Some(tile(n as u32, drawn));
+            SelectObject(dc, before);
+            let _ = DeleteObject(font.into());
+        }
+        SelectObject(dc, old);
+        let _ = DeleteObject(b.into());
+        let _ = DeleteDC(dc);
+        out
+    }
+}
+/// A tile from dark grey at the bottom to lighter at the top, with white where the sign was drawn, and round corners.
+fn tile(n: u32, drawn: &[u8]) -> Pixels {
+    let (top, bottom) = ([0x86, 0x7A, 0x6E], [0x57, 0x4D, 0x44]);
+    let mut bgra = Vec::with_capacity((n * n * 4) as usize);
+    for (i, q) in drawn.as_chunks::<4>().0.iter().enumerate() {
+        let down = (i as u32 / n) as f32 / (n - 1).max(1) as f32;
+        // Drawn in white on black, so any channel says how much of the sign is there.
+        let ink = q[1] as f32 / 255.0;
+        bgra.extend((0..3).map(|c| (top[c] as f32 + (bottom[c] as f32 - top[c] as f32) * down) * (1.0 - ink) + 255.0 * ink).map(|v| v.round() as u8));
+        bgra.push(255);
+    }
+    round_off(Pixels { w: n, h: n, bgra })
+}
+/// The icon that Windows shows for a window of ours. Whoever asks for it destroys it again.
+pub fn to_hicon(p: &Pixels) -> Option<HICON> {
+    let (w, h) = (p.w as i32, p.h as i32);
+    unsafe {
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        // An icon takes its colours as they are, not as much of them as is seen.
+        let to = std::slice::from_raw_parts_mut(bits as *mut u8, p.bgra.len());
+        for (o, q) in to.as_chunks_mut::<4>().0.iter_mut().zip(p.bgra.as_chunks::<4>().0) {
+            let a = q[3] as u32;
+            *o = [0, 1, 2, 3].map(|c| if c == 3 { q[3] } else { (q[c] as u32 * 255).checked_div(a).map_or(0, |v| v.min(255) as u8) });
+        }
+        // Its alpha says what is seen; the mask is only for those who cannot read that.
+        let mask_bits = vec![0u8; (w as usize).div_ceil(16) * 2 * h as usize];
+        let mask = CreateBitmap(w, h, 1, 1, Some(mask_bits.as_ptr() as _));
+        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
+        let _ = DeleteObject(color.into());
+        let _ = DeleteObject(mask.into());
+        icon.ok()
+    }
+}
 fn exchange(p: &Pixels) -> Pixels {
     let mut out = p.clone();
     for q in out.bgra.as_chunks_mut::<4>().0 {
@@ -427,6 +514,21 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
+    fn a_sign_is_white_on_a_round_grey_tile() {
+        let mut drawn = vec![0u8; 32 * 32 * 4];
+        drawn[(16 * 32 + 16) * 4..][..4].copy_from_slice(&[255, 255, 255, 0]);
+        let p = tile(32, &drawn);
+        let at = |x: usize, y: usize| &p.bgra[(y * 32 + x) * 4..][..4];
+        assert_eq!(at(16, 16), [255, 255, 255, 255]);
+        assert!(at(16, 2)[0] > at(16, 29)[0] && at(16, 2)[3] == 255, "lighter at the top");
+        assert_eq!(at(0, 0)[3], 0, "round corners");
+        // It needs the icon font, which every Windows since 10 has.
+        let sign = sign('\u{E713}', 48).unwrap();
+        assert_eq!((sign.w, sign.h), (48, 48));
+        assert!(sign.bgra.as_chunks::<4>().0.iter().any(|q| q[0] == 255 && q[3] == 255), "the gear is there");
+        assert!(to_hicon(&sign).is_some_and(|i| unsafe { DestroyIcon(i) }.is_ok()));
     }
     #[test]
     fn blur_keeps_brightness() {

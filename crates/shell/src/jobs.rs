@@ -829,40 +829,40 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
     });
 }
 
-/// Let the user choose a picture for an app.
-pub fn choose_icon(link: &Link, id: String) {
+/// Let the user choose a picture for an app. `owner`: the window that asks, or 0.
+pub fn choose_icon(link: &Link, id: String, owner: isize) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::picture() {
+        if let Some(p) = crate::pick::picture(owner) {
             link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
         }
     });
 }
 
 /// Let the user choose a program that stands in for one of Windows.
-pub fn choose_tool(link: &Link, t: Tool) {
+pub fn choose_tool(link: &Link, t: Tool, owner: isize) {
     let link = link.clone();
     thread("tool", move || {
-        if let Some(p) = crate::pick::program() {
+        if let Some(p) = crate::pick::program(owner) {
             link.send(Msg::ChosenTool(t, p));
         }
     });
 }
 
 /// Write the settings into a file the user chooses.
-pub fn keep_settings(link: &Link, cfg: Config) {
+pub fn keep_settings(link: &Link, cfg: Config, owner: isize) {
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::settings(true) {
+        if let Some(p) = crate::pick::settings(true, owner) {
             link.send(Msg::Kept(cfg.save(Path::new(&p)).map_err(|e| e.to_string())));
         }
     });
 }
 /// Read them from such a file.
-pub fn load_settings(link: &Link) {
+pub fn load_settings(link: &Link, owner: isize) {
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::settings(false) {
+        if let Some(p) = crate::pick::settings(false, owner) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
         }
     });

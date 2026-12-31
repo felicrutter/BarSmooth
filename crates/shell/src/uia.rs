@@ -6,7 +6,7 @@
 // The names of the constants come from Windows.
 #![allow(non_upper_case_globals)]
 use crate::app::App;
-use crate::overlay::Slot;
+use crate::overlay::{Overlay, Slot};
 use crate::state::{Act, Field, What};
 use crate::surface::Place;
 use crate::ui::Role;
@@ -117,44 +117,58 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 
 /// Copy what is shown now.
 pub fn publish(a: &App) {
-    let all = a.screens.iter().map(|s| {
+    // Of one surface of a screen.
+    let add = |s: &Overlay, slot: Slot, out: &mut Snap| {
+        let Some(f) = s.surface(slot) else { return };
+        let group = surface_no(slot) << 20 | GROUP;
+        let px = |r: Rect| crate::surface::px(r, s.scale);
+        let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what, s.m.id), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+        out.nodes.push(node.clone());
+        for p in f.page.order() {
+            let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
+            let field = match spot.act {
+                Act::Field(x) => Some(x),
+                _ => None,
+            };
+            let id = encode(slot, p);
+            if field.is_some() && field == a.st.field {
+                out.focus = id;
+            }
+            let hidden = !f.page.in_view(p, r);
+            out.nodes.push(Node {
+                id,
+                parent: group,
+                name: if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) },
+                role: Some(spot.role),
+                r: px(r.offset(f.rect.x, f.rect.y)),
+                value: spot.value,
+                text: field.map(|x| if x == Field::WifiPassword { String::new() } else { a.st.draft(x).to_string() }),
+                secret: field == Some(Field::WifiPassword),
+                hidden,
+            });
+        }
+    };
+    let mut all = HashMap::new();
+    for s in &a.screens {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
         for slot in s.layers() {
-            let Some(f) = s.surface(slot) else { continue };
-            let group = surface_no(slot) << 20 | GROUP;
-            let px = |r: Rect| crate::surface::px(r, s.scale);
-            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what, s.m.id), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
-            out.nodes.push(node.clone());
-            for p in f.page.order() {
-                let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
-                let field = match spot.act {
-                    Act::Field(x) => Some(x),
-                    _ => None,
-                };
-                let id = encode(slot, p);
-                if field.is_some() && field == a.st.field {
-                    out.focus = id;
-                }
-                let hidden = !f.page.in_view(p, r);
-                out.nodes.push(Node {
-                    id,
-                    parent: group,
-                    name: if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) },
-                    role: Some(spot.role),
-                    r: px(r.offset(f.rect.x, f.rect.y)),
-                    value: spot.value,
-                    text: field.map(|x| if x == Field::WifiPassword { String::new() } else { a.st.draft(x).to_string() }),
-                    secret: field == Some(Field::WifiPassword),
-                    hidden,
-                });
-            }
+            add(s, slot, &mut out);
         }
-        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input) {
+        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input && f.1 != Slot::Settings) {
             out.focus = encode(slot, p);
         }
-        (s.input, Rc::new(out))
-    });
-    let all: HashMap<_, _> = all.collect();
+        all.insert(s.input, Rc::new(out));
+    }
+    // The settings are a window of their own, and are read there. Their screen still draws them, so its corner is theirs too.
+    if let (Some(w), Some(n)) = (&a.frame, a.settings_screen()) {
+        let s = &a.screens[n];
+        let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
+        add(s, Slot::Settings, &mut out);
+        if let Some((_, _, p)) = a.focus.filter(|f| f.0 == s.input && f.1 == Slot::Settings) {
+            out.focus = encode(Slot::Settings, p);
+        }
+        all.insert(w.hwnd, Rc::new(out));
+    }
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
@@ -187,6 +201,7 @@ pub fn listening() -> bool {
 /// The keyboard is somewhere else now.
 pub fn focused(a: &App) {
     let Some((win, slot, p)) = a.focus else { return };
+    let win = if slot == Slot::Settings { a.frame.as_ref().map_or(win, |f| f.hwnd) } else { win };
     if listening() {
         publish(a);
         let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();

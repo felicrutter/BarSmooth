@@ -67,13 +67,17 @@ pub enum Grab {
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
-    /// The settings, taken where there is nothing to click: at which part of their width and height.
-    Sheet((f32, f32)),
-    /// The settings by an edge or a corner: which one, where they were then, and where the pointer was on their screen.
+    /// The settings window by an edge or a corner: which one, where it was then, and where the pointer was, in pixels.
     Size {
         side: (i8, i8),
         was: Rect,
-        from: (f32, f32),
+        from: (i32, i32),
+    },
+    /// The settings window by its title while it fills the screen or a part of it: where the pointer was, and where on the
+    /// title it holds it, as `smooth_core::frame::restored_under` takes it.
+    Caption {
+        from: (i32, i32),
+        grip: (f32, f32),
     },
 }
 
@@ -136,11 +140,31 @@ const WINDOW_DRAG: f32 = 14.0;
 const LEVEL: Duration = Duration::from_millis(1500);
 
 impl App {
-    fn index(&self, win: isize) -> Option<usize> {
+    /// The screen of an input window. The settings window counts as the screen that draws it.
+    pub fn index(&self, win: isize) -> Option<usize> {
+        if self.frame.as_ref().is_some_and(|f| f.hwnd == win) {
+            return self.settings_screen();
+        }
         self.screens.iter().position(|s| s.input == win)
+    }
+    /// What lies at a point of screen `n`: in the settings window while the pointer is on that, otherwise on the screen.
+    pub fn hit_at(&self, n: usize, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+        if self.within {
+            self.screens[n].settings_hit(x, y)
+        } else {
+            self.screens[n].hit(&self.st, x, y)
+        }
+    }
+    /// The edge or the corner of the settings window at a point of the desktop, if it is taken there.
+    fn frame_side(&self, sx: i32, sy: i32) -> Option<(i8, i8)> {
+        let c = self.frame.as_ref().filter(|_| self.within)?.client();
+        win::frame_side((sx - c.left) as f32, (sy - c.top) as f32)
     }
 
     pub fn input(&mut self, e: Ev) {
+        if let Ev::Move(h, ..) | Ev::Press(h, ..) | Ev::Release(h, ..) | Ev::Wheel(h, ..) | Ev::Touch(h, ..) = e {
+            self.within = self.frame.as_ref().is_some_and(|f| f.hwnd == h);
+        }
         match e {
             // The pointer has not moved then, only what is under it.
             Ev::Move(..) | Ev::Leave(_) if self.finger.is_some() => {}
@@ -149,8 +173,10 @@ impl App {
                 self.moved(h, x, y)
             }
             Ev::Leave(h) => {
-                // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
+                // Automatic checks only pretend to have a pointer, so Windows says it is not here. Between the settings window
+                // and the glass of a screen only the one the pointer was on last has lost it.
+                let framed = self.frame.as_ref().is_some_and(|f| f.hwnd == h);
+                if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping && framed == self.within {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
                     }
@@ -201,7 +227,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
+        if !self.within {
+            self.at_the_edge(n);
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
         let at = along((x, y));
@@ -301,54 +329,34 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(grip) => self.carry_settings(*grip),
-            Grab::Size { side, was, from } => self.stretch_settings(*side, *was, *from),
+            Grab::Size { side, was, from } => self.stretch_frame(*side, *was, *from, pos),
+            Grab::Caption { from, grip } => self.unstick_frame(*from, *grip, pos),
         }
     }
 
-    /// The settings get larger or smaller by the edge that is held. Only the sides that move are
-    /// remembered: the other one may just have less room on this screen.
-    fn stretch_settings(&mut self, side: (i8, i8), was: Rect, from: (f32, f32)) {
-        let Some(s) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().find(|s| s.m.id == p.monitor)) else { return };
-        let (x, y) = s.desktop_point(self.last.0, self.last.1);
+    /// The settings window gets larger or smaller by the edge that is held, as any other window. Windows does it for those of
+    /// others, but the edges of this one are drawn by us.
+    fn stretch_frame(&mut self, side: (i8, i8), was: Rect, from: (i32, i32), to: (i32, i32)) {
+        let (Some(f), Some(n)) = (&self.frame, self.settings_screen()) else { return };
+        let k = self.screens[n].scale;
         let [w, h] = General::SETTINGS_MIN;
-        let r = crate::layout::stretched(s.ctx, was, side, (x - from.0, y - from.1), (w, h), crate::views::settings::room(s.ctx));
-        self.size_settings((side.0 != 0).then_some(r.w), (side.1 != 0).then_some(r.h), Some((r.x, r.y)));
+        let by = ((to.0 - from.0) as f32, (to.1 - from.1) as f32);
+        f.place(crate::frame::whole(smooth_core::frame::stretched(was, side, by, (w * k, h * k))));
     }
-    /// Another width or height for the settings. `at`: where their corner goes; without it they stay where they are.
-    fn size_settings(&mut self, w: Option<f32>, h: Option<f32>, at: Option<(f32, f32)>) {
-        let Some(n) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
-        let size = &mut self.st.cfg.general.settings_size;
-        let before = *size;
-        *size = [w.unwrap_or(size[0]), h.unwrap_or(size[1])];
-        if *size != before {
-            self.unsaved.config = true;
-            self.later(Tick::Save, 400);
+    /// The settings window filled the screen or a part of it, and its title is dragged away: it gets the size it had, under
+    /// the pointer, and Windows drags it on from there.
+    fn unstick_frame(&mut self, from: (i32, i32), grip: (f32, f32), to: (i32, i32)) {
+        let (Some(f), Some(n)) = (&self.frame, self.settings_screen()) else { return };
+        let k = self.screens[n].scale;
+        if ((to.0 - from.0) as f32).hypot((to.1 - from.1) as f32) < 4.0 * k {
+            return;
         }
-        self.st.settings_at = self.screens[n].size_settings(&self.st, self.motion, at);
-    }
-
-    /// The settings follow the pointer. They are always whole on one screen: the one it is on.
-    fn carry_settings(&mut self, grip: (f32, f32)) {
-        let (sx, sy) = self.last;
-        let Some(was) = self.shown.settings.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
-        let on = self.screens.iter().position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy)).unwrap_or(was);
-        if on != was {
-            self.show_focus(None);
-            let Some((what, scrolled)) = self.screens[was].give_settings(&self.st) else { return };
-            // Should it fail, the next refresh makes them anew.
-            let _ = self.screens[on].take_settings(&self.st, self.motion, &what, scrolled);
-            let monitor = self.screens[on].m.id;
-            self.shown.settings = Some(Panel { what, monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
-            self.st.monitor = monitor;
-            // A bar that is away has to make room for them.
-            self.dirty |= topic::VIEW;
-            self.leave_to_game();
-        }
-        let s = &mut self.screens[on];
-        let Some(size) = s.surface(Slot::Settings).map(|f| (f.rect.w, f.rect.h)) else { return };
-        let by = crate::layout::hanging(s.ctx, size, s.desktop_point(sx, sy), grip);
-        self.st.settings_at = s.move_settings(&self.st, self.motion, by);
+        self.grab = Grab::None;
+        let [w, h] = self.st.cfg.general.settings_size;
+        let room = crate::frame::room(util::monitor_at(to.0, to.1));
+        let r = smooth_core::frame::restored_under((to.0 as f32, to.1 as f32), grip, (w * k, h * k), room);
+        f.restore_at(crate::frame::whole(r));
+        f.drag_on();
     }
 
     /// The tray icon on the pointer follows it, and the others make room where it would go.
@@ -448,14 +456,20 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.hit_at(n, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s);
-        win::cursor(match at.and_then(|(x, y)| self.screens[n].settings_rim(&self.st, x, y)).filter(|_| hit.is_some()) {
+        // The close button of a window turns red under the pointer.
+        let hot = self.within && hit.is_some_and(|h| h.1 == Slot::Settings) && spot.is_some_and(|s| matches!(s.act, Act::Close));
+        let side = at.and_then(|_| self.frame_side(self.last.0, self.last.1));
+        win::cursor(match side {
             Some((x, y)) => win::Cursor::Size(x, y),
             None if spot.is_some_and(|s| s.role == Role::Field) => win::Cursor::Text,
             None => win::Cursor::Arrow,
         });
+        if std::mem::replace(&mut self.st.close_hot, hot) != hot {
+            self.dirty |= topic::VIEW;
+        }
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
             for ((w, slot), on) in [(self.edge, false), (edge, true)].into_iter().filter_map(|(e, on)| Some((e?, on))) {
@@ -704,7 +718,7 @@ impl App {
         self.tray_hover.end();
         self.end_peek();
         self.show_focus(None);
-        let hit = self.screens[n].hit(&self.st, x, y);
+        let hit = self.hit_at(n, x, y);
         if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
             let open = match &menu.what {
                 What::Menu(Menu::App(id)) => Some(id.as_str()),
@@ -739,7 +753,7 @@ impl App {
         }
         let Some((slot, place)) = hit else {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
-            if self.screens[n].on_band(&self.st, x, y) {
+            if !self.within && self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
                     self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
                 } else if !self.panel().is_some_and(in_the_middle) {
@@ -752,19 +766,30 @@ impl App {
         if slot == Slot::Settings {
             self.close_beside();
         }
-        if let (Button::Left, Some(side)) = (button, self.screens[n].settings_rim(&self.st, x, y)) {
-            self.settings_to_front();
-            // Twice on the edge: as large as they were at first.
-            let again = self.rim_pressed.replace(((sx, sy), Instant::now()));
-            if again.is_some_and(|(at, when)| clicked_again(at, (sx, sy), when.elapsed(), false)) {
-                self.rim_pressed = None;
-                let [w, h] = General::SETTINGS;
-                return self.size_settings(Some(w), Some(h), None);
+        if let (Button::Left, Some(f)) = (button, self.frame.as_ref().filter(|_| self.within)) {
+            let (r, c) = (crate::frame::exact(f.rect()), f.client());
+            let (lx, ly) = ((sx - c.left) as f32, (sy - c.top) as f32);
+            if let Some(side) = self.frame_side(sx, sy) {
+                // Twice on the edge: as large as they were at first, around the same middle.
+                let again = self.rim_pressed.replace(((sx, sy), Instant::now()));
+                if again.is_some_and(|(at, when)| clicked_again(at, (sx, sy), when.elapsed(), false)) && !f.maximized() {
+                    self.rim_pressed = None;
+                    let (room, k) = (crate::frame::room(util::monitor_at(sx, sy)), self.screens[n].scale);
+                    let [w, h] = General::SETTINGS;
+                    let at = (r.x + (r.w - w * k) / 2.0 - room.x, r.y + (r.h - h * k) / 2.0 - room.y);
+                    f.place(crate::frame::whole(smooth_core::frame::placed((w * k, h * k), Some(at), room)));
+                    return self.framed();
+                }
+                win::capture(Some(h));
+                self.grab = Grab::Size { side, was: r, from: (sx, sy) };
+                return;
             }
-            let Some(was) = self.screens[n].surface(slot).map(|s| s.rect) else { return };
-            win::capture(Some(h));
-            self.grab = Grab::Size { side, was, from: (x, y) };
-            return;
+            // Windows only lets us know of this while the window fills the screen or a part of it.
+            if win::frame_part(lx, ly) == smooth_core::frame::Part::Caption {
+                win::capture(Some(h));
+                self.grab = Grab::Caption { from: (sx, sy), grip: (lx / (c.right - c.left).max(1) as f32, ly) };
+                return;
+            }
         }
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
             win::capture(Some(h));
@@ -774,11 +799,6 @@ impl App {
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if slot == Slot::Settings {
                 self.set_field(None);
-                self.settings_to_front();
-                if let (Button::Left, Some(r)) = (button, self.screens[n].surface(slot).map(|s| s.rect)) {
-                    win::capture(Some(h));
-                    self.grab = Grab::Sheet(((x - r.x) / r.w, (y - r.y) / r.h));
-                }
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
@@ -811,10 +831,8 @@ impl App {
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
         }
-        // Back from another window to one of ours that stayed open.
-        if slot == Slot::Settings {
-            self.settings_to_front();
-        } else if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
+        // Back from another window to one of ours that stayed open. The settings window comes forward by itself.
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -883,7 +901,7 @@ impl App {
             Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
-                let hit = self.screens[n].hit(&self.st, x, y);
+                let hit = self.hit_at(n, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
                 if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
@@ -951,8 +969,8 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
-            // The keyboard comes along to another screen.
-            Grab::Sheet(..) | Grab::Size { .. } if self.settings_keys => self.settings_to_front(),
+            // Where it was left is remembered.
+            Grab::Size { .. } => self.framed(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -993,7 +1011,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Size { .. } | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Size { .. } => self.framed(),
+            Grab::Text(..) | Grab::Caption { .. } | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1228,7 +1247,7 @@ impl App {
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.hit_at(n, x, y) else { return };
         if !self.modal_allows(slot) {
             return;
         }
@@ -1400,8 +1419,19 @@ impl App {
                 }
             }
         }
-        if let Some((n, _)) = self.front() {
-            win::cancel_ime(self.screens[n].input);
+        if let Some((n, slot)) = self.front() {
+            win::cancel_ime(self.typed_into(n, slot).0);
+        }
+    }
+    /// The window that gets the keys for what is in front, and where it is from the corner of screen `n`, in pixels.
+    fn typed_into(&self, n: usize, slot: Slot) -> (isize, (i32, i32)) {
+        let s = &self.screens[n];
+        match &self.frame {
+            Some(f) if slot == Slot::Settings => {
+                let c = f.client();
+                (f.hwnd, (c.left - s.m.x, c.top - s.m.y))
+            }
+            _ => (s.input, (s.input_bounds.0, s.input_bounds.1)),
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -1593,7 +1623,8 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
-                    _ if self.settings_face() => self.close_settings(true),
+                    // The settings are a window: Esc leaves it open, as in every other.
+                    _ if self.settings_face() => {}
                     _ => self.close(true),
                 }
                 return;
@@ -1879,7 +1910,7 @@ impl App {
         if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
-                let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
+                let hit = self.hit_at(n, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
                     if let Some((_, slot, place)) = over {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
@@ -1894,7 +1925,8 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
+                    let (h, (x, y)) = self.typed_into(n, slot);
+                    win::caret(h, r.x as i32 - x, r.y as i32 - y, r.h as i32);
                 }
             }
         }
@@ -2202,9 +2234,11 @@ impl App {
                 return;
             }
             self.last = (sx, sy);
-            self.at_the_edge(n);
+            if !self.within {
+                self.at_the_edge(n);
+            }
             self.point(n, None);
-            let on = self.screens[n].hit(&self.st, at.0, at.1);
+            let on = self.hit_at(n, at.0, at.1);
             let spot = on.and_then(|(s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| (matches!(s.act, Act::Slide(_)), s.take.is_some()));
             let under = match (on, spot) {
                 (Some((slot, _)), _) if self.pull(n, slot, at, Pull::Stop) => Under::Moving,

@@ -306,59 +306,6 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
-/// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
-pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
-    let m = middle(ctx, s);
-    let within = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN)).round();
-    let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
-    (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
-}
-/// How far from the middle something is that hangs on the pointer. `grip`: where it is held, as a part of its size, so that it
-/// stays under the pointer on a screen with another scale or less room.
-pub fn hanging(ctx: Ctx, s: (f32, f32), at: (f32, f32), grip: (f32, f32)) -> (f32, f32) {
-    let m = middle(ctx, s);
-    (at.0 - grip.0 * s.0 - m.x, at.1 - grip.1 * s.1 - m.y)
-}
-/// How far inside its outline something is taken by its edge.
-const RIM: f32 = 7.0;
-/// The edge of `r` at that point, or its corner: -1 for left and top, 1 for right and bottom. `round`: the radius of its corners.
-pub fn rim(r: Rect, round: f32, (x, y): (f32, f32)) -> Option<(i8, i8)> {
-    if !r.contains(x, y) {
-        return None;
-    }
-    // How far the nearest edges are, and on which side.
-    let near = |at: f32, len: f32| if at < len / 2.0 { (at, -1) } else { (len - at, 1) };
-    let ((dx, sx), (dy, sy)) = (near(x - r.x, r.w), near(y - r.y, r.h));
-    // In a corner the outline is an arc.
-    let deep = if dx < round && dy < round { round - (round - dx).hypot(round - dy) } else { dx.min(dy) };
-    if !(0.0..=RIM).contains(&deep) {
-        return None;
-    }
-    let corner = round.max(20.0);
-    Some(match (dx < corner, dy < corner) {
-        (true, true) => (sx, sy),
-        (true, false) => (sx, 0),
-        _ => (0, sy),
-    })
-}
-/// `r` after one of its edges or corners was dragged by that much. The other side stays where it is, and all of it on the screen.
-pub fn stretched(ctx: Ctx, r: Rect, side: (i8, i8), by: (f32, f32), least: (f32, f32), most: (f32, f32)) -> Rect {
-    let along = |from: f32, len: f32, side: i8, by: f32, room: f32, least: f32, most: f32| {
-        let least = least.min(most);
-        let end = from + len;
-        match side {
-            0 => (from, len),
-            1.. => (from, (len + by).min(room - MARGIN - from).min(most).max(least).round()),
-            _ => {
-                let len = (len - by).min(end - MARGIN).min(most).max(least).round();
-                (end - len, len)
-            }
-        }
-    };
-    let (x, w) = along(r.x, r.w, side.0, by.0, ctx.w, least.0, most.0);
-    let (y, h) = along(r.y, r.h, side.1, by.1, ctx.h, least.1, most.1);
-    rect(x, y, w, h)
-}
 
 #[cfg(test)]
 mod tests {
@@ -792,73 +739,6 @@ mod tests {
             assert_eq!((panel.w, panel.h), size);
             assert!(panel.x >= margin && panel.right() <= ctx.w - margin);
         }
-    }
-    #[test]
-    fn moved_settings_stay_on_the_screen() {
-        let (ctx, _) = screen(1366.0, 768.0);
-        let (r, by) = aside(ctx, (880.0, 620.0), (0.0, 0.0));
-        assert_eq!((r, by), (middle(ctx, (880.0, 620.0)), (0.0, 0.0)));
-        let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
-        assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
-        assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
-    }
-    #[test]
-    fn settings_stay_on_the_pointer_from_screen_to_screen() {
-        let grip = (0.25, 0.1);
-        // The same monitor at 100 % and at 200 %, and one where they are narrower.
-        for (w, h, s) in [(1920.0, 1080.0, (880.0, 620.0)), (960.0, 540.0, (880.0, 450.0)), (800.0, 1280.0, (776.0, 620.0))] {
-            let (ctx, _) = screen(w, h);
-            // High enough that the lower edge of the screen does not hold them up.
-            let at = (w / 2.0 - 150.0, h / 2.0 - 200.0);
-            let r = aside(ctx, s, hanging(ctx, s, at, grip)).0;
-            assert!(on_screen(ctx, r));
-            let far = (at.0 - r.x - grip.0 * s.0).abs();
-            assert!(far < 1.0 || r.x == MARGIN || r.right() == w - MARGIN, "{w}x{h}: {far}");
-            assert!((at.1 - r.y - grip.1 * s.1).abs() < 1.0);
-        }
-        let (ctx, _) = screen(1366.0, 768.0);
-        let m = middle(ctx, (880.0, 620.0));
-        assert_eq!(hanging(ctx, (880.0, 620.0), (m.x + 220.0, m.y + 62.0), grip), (0.0, 0.0), "taking them does not move them");
-    }
-    #[test]
-    fn settings_are_taken_by_their_edges_and_corners() {
-        let r = rect(100.0, 50.0, 880.0, 620.0);
-        for (at, side) in [((102.0, 300.0), (-1, 0)), ((978.0, 300.0), (1, 0)), ((500.0, 52.0), (0, -1)), ((500.0, 668.0), (0, 1))] {
-            assert_eq!(rim(r, 28.0, at), Some(side));
-        }
-        // On the arc of a corner, and on the straight part right next to it.
-        assert_eq!(rim(r, 28.0, (970.0, 660.0)), Some((1, 1)));
-        assert_eq!(rim(r, 28.0, (110.0, 60.0)), Some((-1, -1)));
-        assert_eq!(rim(r, 28.0, (979.0, 55.0)), None, "beside the arc there is no glass");
-        assert_eq!(rim(r, 0.0, (979.0, 51.0)), Some((1, -1)), "a square corner");
-        for inside in [(540.0, 360.0), (110.0, 300.0), (500.0, 60.0), (950.0, 640.0)] {
-            assert_eq!(rim(r, 28.0, inside), None);
-        }
-        assert_eq!(rim(r, 28.0, (99.0, 300.0)), None);
-    }
-    #[test]
-    fn the_other_side_stays_while_an_edge_is_dragged() {
-        let (ctx, _) = screen(1920.0, 1080.0);
-        let (least, most) = ((640.0, 460.0), (1896.0, 990.0));
-        let r = middle(ctx, (880.0, 620.0));
-        for side in [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
-            for by in [(-5000.0, -5000.0), (-90.0, 40.0), (0.0, 0.0), (33.3, -7.7), (5000.0, 5000.0)] {
-                let n = stretched(ctx, r, side, by, least, most);
-                assert!(on_screen(ctx, n) && n.w >= least.0 && n.h >= least.1 && n.w <= most.0 && n.h <= most.1, "{side:?} {by:?}");
-                let (kept_x, kept_y) = (if side.0 < 0 { n.right() == r.right() } else { n.x == r.x }, if side.1 < 0 { n.bottom() == r.bottom() } else { n.y == r.y });
-                assert!(kept_x && kept_y, "{side:?} {by:?}");
-                assert!((side.0 != 0 || n.w == r.w) && (side.1 != 0 || n.h == r.h));
-                // They are placed by their distance from the middle, and that has to be the same place.
-                let m = middle(ctx, (n.w, n.h));
-                let again = aside(ctx, (n.w, n.h), (n.x - m.x, n.y - m.y)).0;
-                assert!((again.x - n.x).abs() <= 1.0 && (again.y - n.y).abs() <= 1.0, "{side:?} {by:?}");
-            }
-        }
-        assert_eq!(stretched(ctx, r, (1, 1), (100.0, 50.0), least, most), rect(r.x, r.y, 980.0, 670.0));
-        // A screen that has not even room for the least.
-        let (small, _) = screen(640.0, 400.0);
-        let r = middle(small, (616.0, 310.0));
-        assert_eq!(stretched(small, r, (1, 1), (-200.0, -200.0), least, (616.0, 310.0)), r);
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

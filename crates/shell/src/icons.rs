@@ -38,6 +38,10 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }
+    // The settings show their gear, as their window does, and not the sign of Smooth.
+    if key == smooth_core::frame::ID {
+        return image::sign(crate::frame::GEAR, SIZE.load(Relaxed).max(16) as u32);
+    }
     let round = |p| if ROUND.load(Relaxed) { image::round_off(p) } else { p };
     let ext = std::path::Path::new(key).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // An icon chosen by the user.

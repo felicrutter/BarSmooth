@@ -125,10 +125,6 @@ impl App {
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
-        // What comes now would open behind the settings.
-        if matches!(a, Act::ChooseIcon(_) | Act::ChooseTool(_) | Act::KeepSettings | Act::LoadSettings) || at.slot == Slot::Settings && matches!(a, Act::Url(_)) {
-            self.close_settings(false);
-        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -147,16 +143,6 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
-            // The same button once more closes them. A search result does not: whoever looks for them wants to see them.
-            Act::Open(What::Settings(p)) if at.slot != Slot::Settings => {
-                if self.shown.puts_away(self.settings_asked, p) {
-                    self.close_beside();
-                    self.close_settings(true);
-                } else {
-                    self.open(What::Settings(p), Some(at.monitor), None);
-                    self.settings_asked = Some(p);
-                }
-            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -173,7 +159,17 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close if at.slot == Slot::Settings => self.close_settings(true),
+            Act::Close if at.slot == Slot::Settings => self.close_settings(),
+            Act::Minimize => {
+                if let Some(f) = &self.frame {
+                    f.minimize();
+                }
+            }
+            Act::Maximize => {
+                if let Some(f) = &self.frame {
+                    f.toggle();
+                }
+            }
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
@@ -290,8 +286,9 @@ impl App {
                 });
             }
             Act::ChooseIcon(id) => {
+                let owner = self.asking();
                 self.close(false);
-                jobs::choose_icon(&self.link, id);
+                jobs::choose_icon(&self.link, id, owner);
             }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
@@ -793,16 +790,19 @@ impl App {
                 }
             }
             Act::ChooseTool(t) => {
+                let owner = self.asking();
                 self.close(false);
-                jobs::choose_tool(&self.link, t);
+                jobs::choose_tool(&self.link, t, owner);
             }
             Act::KeepSettings => {
+                let owner = self.asking();
                 self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
+                jobs::keep_settings(&self.link, self.st.cfg.clone(), owner);
             }
             Act::LoadSettings => {
+                let owner = self.asking();
                 self.close(false);
-                jobs::load_settings(&self.link);
+                jobs::load_settings(&self.link, owner);
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
@@ -956,7 +956,17 @@ impl App {
         wins::activate(w);
     }
     /// Start an app. Its windows open on screen `on`, that of the bar or the panel it was started from.
+    /// The window a question of Windows belongs to: the settings while they have the keyboard, or had it before a menu of ours.
+    fn asking(&self) -> isize {
+        self.frame.as_ref().filter(|f| f.focused() || self.before == f.hwnd).map_or(0, |f| f.hwnd)
+    }
     pub fn launch(&mut self, id: String, admin: bool, on: Option<isize>) {
+        if id == smooth_core::frame::ID {
+            // The settings are no program to start: there is one window of them, which comes to the front.
+            let what = self.shown.settings.as_ref().map_or(What::Settings(Page::General), |p| p.what.clone());
+            self.open_settings(what, on);
+            return;
+        }
         self.expect();
         self.arrive(&id, on);
         self.close(false);

@@ -259,6 +259,8 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        // Its window has the corners that Windows gives it.
+        What::Settings(_) => 0.0,
         _ => 28.0,
     };
     round * st.cfg.look.corners / 100.0

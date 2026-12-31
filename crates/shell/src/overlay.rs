@@ -103,7 +103,8 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
-        What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
+        // Their window is where it is.
+        What::Settings(_) => p.from,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
@@ -203,7 +204,7 @@ struct Piece {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
-    /// The settings stay while panels come and go.
+    /// The settings stay while panels come and go. In their own window: `from` is where its inside is, on the screen that holds them.
     pub settings: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
@@ -221,11 +222,6 @@ impl Shown {
     /// opened by pointing, and never has it.
     pub fn settings_face(&self, soft: bool) -> bool {
         self.settings.is_some() && (self.panel.is_none() || soft)
-    }
-    /// Whether asking for a page of the settings closes them, because it was the one `asked` for last. Not from the search:
-    /// whoever looks for them there wants to see them.
-    pub fn puts_away(&self, asked: Option<Page>, page: Page) -> bool {
-        self.settings.is_some() && asked == Some(page) && self.panel.as_ref().is_none_or(|p| p.what != What::Start)
     }
 }
 
@@ -245,6 +241,13 @@ pub enum Slot {
 const STRIP_TRIES: u8 = 5;
 
 /// Whether to ask Explorer for the strip once more. It gets a few tries, and all of them again once the strip has held.
+/// Take the settings out of the window they were painted into.
+fn unhang(s: &Surface) {
+    if let Ok(parent) = s.glass.root.Parent() {
+        let _ = parent.Children().and_then(|c| c.Remove(&s.glass.root));
+    }
+}
+
 fn ask_again(tries: &mut u8, lost: bool) -> bool {
     *tries = if lost { tries.saturating_add(1) } else { 0 };
     lost && *tries <= STRIP_TRIES
@@ -292,7 +295,13 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
+    /// Painted into the window of the settings, which `house` holds while this screen is the one they are on.
     settings: Option<Surface>,
+    house: Option<ContainerVisual>,
+    /// How far down the settings are to be once they are painted here.
+    settings_scroll: Option<f32>,
+    /// Glass for a whole window: Windows gives it its shadow.
+    frame_style: GlassStyle,
     menu: Option<Surface>,
     note: Option<Surface>,
     tip: Option<Surface>,
@@ -378,6 +387,7 @@ impl Overlay {
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
+            frame_style: GlassStyle::new(gfx, Backdrop::Solid, scale, (0.0, 0.0), (0.0, 0.0))?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -390,6 +400,8 @@ impl Overlay {
             pop: None,
             sheet: None,
             settings: None,
+            house: None,
+            settings_scroll: None,
             menu: None,
             note: None,
             tip: None,
@@ -482,16 +494,12 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        self.frame_style = GlassStyle::new(&self.gfx, backdrop.clone(), self.scale, (0.0, 0.0), (0.0, 0.0))?;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
-        let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self
-            .bar
-            .iter_mut()
-            .map(|b| &mut b.1)
-            .chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.moment, &mut self.cargo].into_iter().flatten())
-        {
+        let mut done = self.settings.as_mut().map_or(Ok(()), |s| s.redo(&cx, &self.frame_style));
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.moment, &mut self.cargo].into_iter().flatten()) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -794,8 +802,6 @@ impl Overlay {
             }
         };
         let mut shut = false;
-        // Something of the bar may have come to lie above the settings.
-        let mut above = false;
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
@@ -853,7 +859,6 @@ impl Overlay {
                     };
                     match make() {
                         Ok((s, c)) => {
-                            above = true;
                             note(enter(&s, &c));
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
@@ -862,13 +867,6 @@ impl Overlay {
                     }
                 }
             }
-        }
-        above |= shut;
-        if let Some(s) = self.settings.as_ref().filter(|_| above && grown.is_none()) {
-            note(self.bars.Children().and_then(|all| {
-                all.Remove(&s.glass.root)?;
-                all.InsertAtTop(&s.glass.root)
-            }));
         }
         if shut {
             self.freshen();
@@ -904,7 +902,38 @@ impl Overlay {
             Panel { what: What::Moment, monitor: self.m.id, from: layout::beside_pill(st, self.ctx, pill, views::size(st, &sh, self.ctx, &What::Moment)) }
         });
 
-        // What floats: at most one popover, one sheet, the settings, one menu, one tooltip.
+        // The settings lie in their own window, where it is, and come and go with it.
+        match (self.settings.as_mut(), settings) {
+            (Some(s), Some(p)) => note(s.update(&cx, &p.what, p.from, dirty, None)),
+            (None, Some(p)) => {
+                if let Some(house) = &self.house {
+                    // They were on another screen, or before the start over, as far down as they were.
+                    let scroll = self.settings_scroll.take();
+                    let make = || -> Result<Surface> {
+                        let mut s = Surface::new(&cx, &self.frame_style, size, &p.what, p.from, (0.0, 0.0))?;
+                        s.glass.rimless()?;
+                        house.Children()?.InsertAtTop(&s.glass.root)?;
+                        s.glass.show()?;
+                        if let Some(at) = scroll {
+                            s.scroll_to(&cx, at)?;
+                        }
+                        Ok(s)
+                    };
+                    match make() {
+                        Ok(s) => self.settings = Some(s),
+                        Err(e) => note(Err(e)),
+                    }
+                }
+            }
+            (Some(_), None) => {
+                if let Some(s) = self.settings.take() {
+                    unhang(&s);
+                }
+            }
+            (None, None) => {}
+        }
+
+        // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
@@ -930,7 +959,6 @@ impl Overlay {
         let slots = [
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
-            (&mut self.settings, settings, (0.5, 0.5)),
             // It opens to where one reads on.
             (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
             (&mut self.note, card, (0.5, 0.5)),
@@ -975,8 +1003,6 @@ impl Overlay {
                         match p.what {
                             // A notification must not cover what somebody has opened, nor must what has just changed.
                             What::Note | What::Moment => all.InsertAtBottom(&s.glass.root)?,
-                            // Whatever opens on the bar goes above them.
-                            What::Settings(_) => self.bars.Children()?.InsertAtTop(&s.glass.root)?,
                             _ => all.InsertAtTop(&s.glass.root)?,
                         }
                         Ok(s)
@@ -1026,59 +1052,31 @@ impl Overlay {
         failed
     }
 
-    /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
-    pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
-        let Some(s) = self.settings.as_mut() else { return by };
-        let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
-        if r != s.rect {
-            let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-            let _ = s.update(&cx, &what, r, 0, None);
-            self.mask(st);
-        }
-        by
-    }
-
-    /// The edge or corner of the settings at that point, if nothing lies over them there.
-    pub fn settings_rim(&self, st: &State, x: f32, y: f32) -> Option<(i8, i8)> {
+    /// What lies at a point of the window of the settings, in units of this screen. Only the screen that holds them has them.
+    pub fn settings_hit(&self, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let s = self.settings.as_ref()?;
-        let side = layout::rim(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), (x, y))?;
-        matches!(self.hit(st, x, y), Some((Slot::Settings, _))).then_some(side)
+        let (x, y) = s.local(x, y)?;
+        Some((Slot::Settings, s.page.hit(x, y)))
     }
-    /// Show the settings as large as they are to be now, without a spring. `at`: where their corner goes, if not where they are
-    /// by their distance from the middle. Returns that distance.
-    pub fn size_settings(&mut self, st: &State, motion: Motion, at: Option<(f32, f32)>) -> (f32, f32) {
-        let Some(s) = self.settings.as_mut() else { return st.settings_at };
-        let size = views::size(st, &self.gfx.shared, self.ctx, &s.what);
-        let m = layout::middle(self.ctx, size);
-        let (r, by) = layout::aside(self.ctx, size, at.map_or(st.settings_at, |(x, y)| (x - m.x, y - m.y)));
-        if r != s.rect {
-            let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-            let _ = s.update(&cx, &what, r, 0, None);
-            self.mask(st);
-        }
-        by
-    }
-
-    /// They go to another screen: what they show, and how far down.
-    pub fn give_settings(&mut self, st: &State) -> Option<(What, f32)> {
+    /// The settings go to another screen, or their window is gone. Returns how far down they were.
+    pub fn drop_settings(&mut self) -> Option<f32> {
+        self.house = None;
         let s = self.settings.take()?;
-        let _ = self.bars.Children().and_then(|c| c.Remove(&s.glass.root));
-        self.mask(st);
-        Some((s.what.clone(), s.scrolled()))
+        unhang(&s);
+        Some(s.scrolled())
     }
-    /// They come from another screen, on the pointer, so they are there at once.
-    pub fn take_settings(&mut self, st: &State, motion: Motion, what: &What, scrolled: f32) -> Result<()> {
-        let r = layout::aside(self.ctx, views::size(st, &self.gfx.shared, self.ctx, what), st.settings_at).0;
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let mut s = Surface::new(&cx, &self.style, self.whole_screen(), what, r, (0.5, 0.5))?;
-        s.scroll_to(&cx, scrolled)?;
-        self.bars.Children()?.InsertAtTop(&s.glass.root)?;
-        let shown = s.glass.show();
-        self.settings = Some(s);
-        self.mask(st);
-        shown
+    /// Whether this screen draws the settings into their window.
+    pub fn holds_settings(&self) -> bool {
+        self.house.is_some()
+    }
+    /// The settings come to this screen, into their window, as far down as they were.
+    pub fn hold_settings(&mut self, house: ContainerVisual, scroll: Option<f32>) {
+        self.house = Some(house);
+        self.settings_scroll = scroll;
+    }
+    /// Where their buttons and fields are, in units from the corner of their window.
+    pub fn settings_spots(&self) -> Vec<(Rect, Act)> {
+        self.settings.iter().flat_map(|s| s.page.out.spots.iter().map(|p| (p.r, p.act.clone()))).collect()
     }
 
     /// The corner of this screen that a notification shows in now, if it has a card.
@@ -1267,7 +1265,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1349,7 +1347,7 @@ impl Overlay {
     /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
     pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
         // Open panels are not the bar, even where they lie on it.
-        let panels = [&self.menu, &self.sheet, &self.pop, &self.settings].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_))));
+        let panels = [&self.menu, &self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_))));
         if let Some(s) = panels.into_iter().find(|s| s.rect.contains(x, y)) {
             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
             return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
@@ -1372,10 +1370,10 @@ impl Overlay {
     }
     /// What there is on this screen, from the top layer down.
     pub fn layers(&self) -> Vec<Slot> {
-        // An open panel covers its neighbours, and the settings.
+        // An open panel covers its neighbours. The settings are not on the screen but in their own window.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         let bar = |v: Vec<&(Island, Surface)>| v.into_iter().map(|b| Slot::Bar(b.0)).collect::<Vec<_>>();
-        [vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note], bar(open), vec![Slot::Settings], bar(rest)].concat()
+        [vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note], bar(open), bar(rest)].concat()
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
@@ -1670,7 +1668,7 @@ impl Overlay {
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
     fn fit(&mut self, now: Instant) -> Option<Instant> {
-        let open = [&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.moment, &self.cargo].into_iter().any(|s| s.is_some())
+        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.moment, &self.cargo].into_iter().any(|s| s.is_some())
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
@@ -1840,16 +1838,6 @@ mod tests {
         assert!(!shown(true, Some(What::Home)).settings_face(false));
         assert!(shown(true, Some(What::Shot)).settings_face(true));
         assert!(!shown(false, None).settings_face(false) && !shown(false, Some(What::Shot)).settings_face(true));
-    }
-    #[test]
-    fn what_opened_the_settings_closes_them() {
-        let asked = Some(Page::General);
-        assert!(shown(true, None).puts_away(asked, Page::General), "although another page is open by now");
-        assert!(shown(true, Some(What::Home)).puts_away(asked, Page::General));
-        assert!(!shown(true, None).puts_away(asked, Page::Bar), "another page is shown");
-        assert!(!shown(true, None).puts_away(None, Page::General));
-        assert!(!shown(true, Some(What::Start)).puts_away(asked, Page::General), "found in the search");
-        assert!(!shown(false, None).puts_away(asked, Page::General));
     }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {

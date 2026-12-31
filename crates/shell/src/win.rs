@@ -1,5 +1,6 @@
 //! Windows and their messages. A window procedure only writes down what happened; the program
 //! reads it later, so nothing is ever called back in the middle of something else.
+use smooth_core::frame::{Chrome, Part};
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -8,11 +9,12 @@ use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemServices::{GUID_ACTIVE_POWERSCHEME, GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, GUID_POWER_SAVING_STATUS};
 use windows::Win32::System::Threading::{GetCurrentThreadId, GetCurrentThreadStackLimits};
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::Pointer::GetPointerType;
@@ -96,6 +98,10 @@ pub enum Ev {
     Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// The settings window was moved, sized, minimised or brought back, or has come to another screen.
+    Framed,
+    /// Windows asks the settings window to close: with Alt+F4, from its menu, or from the bar.
+    Close,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +153,12 @@ thread_local! {
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
     /// Tells us about the keyboard on the screen while we want it there.
     static PANE: RefCell<Option<(IFrameworkInputPane, u32)>> = const { RefCell::new(None) };
+    /// What the parts of the settings window are, for when Windows asks.
+    static CHROME: RefCell<Chrome> = RefCell::new(Chrome::default());
+    /// How small the settings window may get, in pixels.
+    static LEAST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    /// Windows tells when the pointer leaves the frame of the settings window.
+    static NC_WATCHED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -158,6 +170,8 @@ fn queue(q: &mut VecDeque<Ev>, e: Ev) {
         (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..))) if a == b => {
             q.pop_back();
         }
+        // Looked at once for all the steps of a move.
+        (Ev::Framed, Some(Ev::Framed)) => return,
         // Painted once for all the small steps that have come together, but turning back is a step of its own.
         (Ev::Wheel(a, new, x, y), Some(Ev::Wheel(b, was, u, v))) if (a, x, y) == (b, u, v) && was.delta.signum() == new.delta.signum() => {
             *was = Wheel { delta: was.delta + new.delta, fine: was.fine || new.fine };
@@ -412,8 +426,196 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// The settings window. Windows draws nothing of its frame: the whole window is the page, and what Windows wants to know
+/// about the frame is answered from `CHROME`. Its pointer, keys and words are those of our other windows; the rest of what
+/// Windows says to the windows of a program the host hears already.
+unsafe extern "system" fn frame_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let me = id(h);
+        // The point of a message about the frame, in pixels of the desktop.
+        let (sx, sy) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+        let gone = || {
+            let mut p = POINT::default();
+            GetCursorPos(&mut p).is_err() || WindowFromPoint(p) != h
+        };
+        match m {
+            WM_NCCALCSIZE if w.0 != 0 => {
+                // A window that fills the screen reaches beyond its edges by the frame it would have. Only that is taken off.
+                if IsZoomed(h).as_bool() {
+                    let dpi = GetDpiForWindow(h);
+                    let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let (fx, fy) = (GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad, GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad);
+                    let r = &mut (*(l.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                    (r.left, r.top, r.right, r.bottom) = (r.left + fx, r.top + fy, r.right - fx, r.bottom - fy);
+                }
+                LRESULT(0)
+            }
+            WM_NCHITTEST => {
+                let mut p = POINT { x: sx, y: sy };
+                let _ = ScreenToClient(h, &mut p);
+                LRESULT(match CHROME.with_borrow(|c| c.part(p.x as f32, p.y as f32)) {
+                    Part::Caption => HTCAPTION,
+                    Part::Maximize => HTMAXBUTTON,
+                    Part::Client => HTCLIENT,
+                } as isize)
+            }
+            WM_MOUSEMOVE => {
+                if WATCHED.replace(me) != me {
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut t);
+                }
+                let mut p = POINT { x: sx, y: sy };
+                let _ = ClientToScreen(h, &mut p);
+                push(Ev::Move(me, p.x, p.y));
+                LRESULT(0)
+            }
+            WM_NCMOUSEMOVE => {
+                if !NC_WATCHED.replace(true) {
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut t);
+                }
+                push(Ev::Move(me, sx, sy));
+                // Windows shows its layouts after a while on the maximize button.
+                DefWindowProcW(h, m, w, l)
+            }
+            // WM_MOUSELEAVE, WM_NCMOUSELEAVE: from the page onto the title or back is no leaving.
+            0x02A3 | 0x02A2 => {
+                if m == 0x02A3 {
+                    WATCHED.set(0);
+                } else {
+                    NC_WATCHED.set(false);
+                }
+                if gone() {
+                    push(Ev::Leave(me));
+                }
+                LRESULT(0)
+            }
+            // The maximize button is ours to draw and to press; Windows would hold the pointer while it is down.
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w.0 as u32 == HTMAXBUTTON => {
+                push(Ev::Press(me, Button::Left, sx, sy));
+                LRESULT(0)
+            }
+            WM_NCLBUTTONUP if w.0 as u32 == HTMAXBUTTON => {
+                push(Ev::Release(me, Button::Left, sx, sy));
+                LRESULT(0)
+            }
+            // Windows would make a window that fills the screen smaller while it is being dragged, without letting us draw it so.
+            // We do that ourselves, and then hand it over.
+            WM_NCLBUTTONDOWN if w.0 as u32 == HTCAPTION && (IsZoomed(h).as_bool() || arranged(h)) => {
+                push(Ev::Press(me, Button::Left, sx, sy));
+                LRESULT(0)
+            }
+            WM_SETCURSOR if (l.0 & 0xffff) as u32 == HTCLIENT => {
+                CURSOR.get().show();
+                LRESULT(1)
+            }
+            // Not a click that goes through, as on the bar: this is a window like any other.
+            WM_MOUSEACTIVATE | WM_POINTERACTIVATE => DefWindowProcW(h, m, w, l),
+            WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_MBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_RBUTTONUP
+            | WM_MBUTTONUP
+            | WM_CAPTURECHANGED
+            | WM_MOUSEWHEEL
+            | WM_POINTERDOWN
+            | WM_POINTERUPDATE
+            | WM_POINTERUP
+            | WM_POINTERCAPTURECHANGED
+            | WM_KEYDOWN
+            | WM_CHAR
+            | WM_IME_SETCONTEXT
+            | WM_IME_STARTCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_IME_ENDCOMPOSITION
+            | WM_ACTIVATE
+            | WM_GETOBJECT => proc(h, m, w, l),
+            // Alt+F4 and Alt+Space are for Windows, as in any window. The other keys with Alt are ours.
+            WM_SYSKEYDOWN if matches!(VIRTUAL_KEY(w.0 as u16), VK_F4 | VK_SPACE) => DefWindowProcW(h, m, w, l),
+            WM_SYSKEYDOWN => proc(h, m, w, l),
+            WM_SYSCHAR if w.0 == ' ' as usize => DefWindowProcW(h, m, w, l),
+            // Without this Windows beeps at every other key with Alt.
+            WM_SYSCHAR => LRESULT(0),
+            WM_SYSCOMMAND => match w.0 as u32 & 0xfff0 {
+                // While a question of Windows, such as which file to open, waits on top of it, it stays, as any window does.
+                SC_CLOSE if !IsWindowEnabled(h).as_bool() => LRESULT(0),
+                SC_CLOSE => {
+                    push(Ev::Close);
+                    LRESULT(0)
+                }
+                // Alt on its own, or F10: there is no menu bar to go to.
+                SC_KEYMENU if l.0 == 0 => LRESULT(0),
+                _ => DefWindowProcW(h, m, w, l),
+            },
+            WM_CLOSE if !IsWindowEnabled(h).as_bool() => LRESULT(0),
+            WM_CLOSE => {
+                push(Ev::Close);
+                LRESULT(0)
+            }
+            WM_GETMINMAXINFO => {
+                let (x, y) = LEAST.get();
+                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x, y };
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                // Windows knows the size it keeps on the other screen.
+                let r = &*(l.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                push(Ev::Framed);
+                LRESULT(0)
+            }
+            WM_WINDOWPOSCHANGED => {
+                push(Ev::Framed);
+                DefWindowProcW(h, m, w, l)
+            }
+            // Windows moved it, or showed its menu, in a loop of its own, which takes what is posted to the thread for itself.
+            WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
+                CALLED.set(false);
+                push(Ev::Framed);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            // Nothing of the frame is drawn the old way.
+            WM_NCACTIVATE => DefWindowProcW(h, m, w, LPARAM(-1)),
+            _ => DefWindowProcW(h, m, w, l),
+        }
+    }
+}
+/// The settings window lies in one half or a corner of the screen, where Windows put it.
+fn arranged(h: HWND) -> bool {
+    // Not there before Windows 10 had grown up.
+    type Arranged = unsafe extern "system" fn(HWND) -> BOOL;
+    unsafe {
+        let Ok(user) = GetModuleHandleW(w!("user32.dll")) else { return false };
+        let Some(f) = GetProcAddress(user, s!("IsWindowArranged")) else { return false };
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, Arranged>(f)(h).as_bool()
+    }
+}
+pub fn is_arranged(h: isize) -> bool {
+    arranged(hwnd(h))
+}
+/// Say what the parts of the settings window are now.
+pub fn chrome(c: Chrome) {
+    CHROME.set(c);
+}
+/// How small the settings window may get, in pixels.
+pub fn least(w: i32, h: i32) {
+    LEAST.set((w, h));
+}
+/// What a point of the settings window is, in pixels from the corner of what it shows.
+pub fn frame_part(x: f32, y: f32) -> Part {
+    CHROME.with_borrow(|c| c.part(x, y))
+}
+/// The edge or the corner of the settings window that is taken at that point.
+pub fn frame_side(x: f32, y: f32) -> Option<(i8, i8)> {
+    CHROME.with_borrow(|c| c.side(x, y))
+}
+
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+pub const FRAME: PCWSTR = w!("SmoothSettings");
 /// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
 const ENERGY_SAVER: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
 
@@ -421,8 +623,8 @@ pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        for (name, f) in [(CLASS, proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (HOST, proc), (FRAME, frame_proc)] {
+            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(f), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }

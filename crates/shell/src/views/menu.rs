@@ -55,6 +55,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Some(_) => vec![i(g::ISLANDS, tr("Move to group…"), Act::Open(What::Menu(Menu::StartMove(tile))))],
     };
     match m {
+        // The settings are part of Smooth: there is nothing to start, pin or end of them, only their window to close.
+        Menu::App(id) if id == smooth_core::frame::ID => vec![i(g::CLOSE, tr("Close window"), Act::CloseApp(id.clone()))],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, ctx.monitor).len();

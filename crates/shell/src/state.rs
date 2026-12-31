@@ -253,6 +253,10 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    /// Put the settings window away on the bar.
+    Minimize,
+    /// Let the settings window fill its screen, or bring it back.
+    Maximize,
     App(String),
     /// Go to that second of the song.
     Seek(f64),
@@ -834,8 +838,10 @@ pub struct State {
     pub task_busy: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
-    /// How far the settings were moved from the middle of the screen.
-    pub settings_at: (f32, f32),
+    /// The settings window fills its screen, so its button shows Restore.
+    pub settings_max: bool,
+    /// The pointer is on the close button of the settings window, which then turns red as in Windows.
+    pub close_hot: bool,
 }
 
 /// A screen, as the settings list it.
@@ -1021,7 +1027,8 @@ impl State {
             fast_start: false,
             task_busy: false,
             installed: false,
-            settings_at: (0.0, 0.0),
+            settings_max: false,
+            close_hot: false,
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1200,6 +1207,9 @@ impl State {
         smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
     }
     pub fn app_name(&self, id: &str) -> String {
+        if id == smooth_core::frame::ID {
+            return tr("Settings").into();
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }

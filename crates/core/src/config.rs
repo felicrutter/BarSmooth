@@ -439,6 +439,17 @@ pub struct General {
     pub updates: bool,
     /// How wide and how high the settings are, as far as the screen has room for that.
     pub settings_size: [f32; 2],
+    /// Where the settings were left on each screen, by a name that stays the same when the computer starts again.
+    pub settings_places: BTreeMap<String, Placed>,
+}
+
+/// Where the settings window was on a screen: from the corner of the room for windows there, in units of the interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Placed {
+    pub at: [f32; 2],
+    /// It filled the screen.
+    pub maximized: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -1222,6 +1233,7 @@ impl Default for General {
             welcomed: false,
             updates: true,
             settings_size: General::SETTINGS,
+            settings_places: BTreeMap::new(),
         }
     }
 }
@@ -1552,6 +1564,11 @@ impl Config {
         for (i, part) in self.general.settings_size.iter_mut().enumerate() {
             *part = if part.is_finite() { part.clamp(General::SETTINGS_MIN[i], General::SETTINGS_MAX).round() } else { General::SETTINGS[i] };
         }
+        let places = &mut self.general.settings_places;
+        places.retain(|_, p| p.at.iter().all(|v| v.is_finite()));
+        for v in places.values_mut().flat_map(|p| &mut p.at) {
+            *v = v.clamp(-General::SETTINGS_MAX, General::SETTINGS_MAX).round();
+        }
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
@@ -1641,6 +1658,16 @@ mod tests {
         assert_eq!(sized(1000.4, 700.0), [1000.0, 700.0]);
         assert_eq!(sized(0.0, -5.0), General::SETTINGS_MIN);
         assert_eq!(sized(f32::NAN, f32::INFINITY), General::SETTINGS);
+    }
+    #[test]
+    fn the_settings_window_is_remembered_on_each_screen() {
+        let c = Config::parse("[general.settings_places.a]\nat = [10.4, -20.0]\nmaximized = true\n[general.settings_places.b]\nat = [1e30, 5.0]\n[general.settings_places.c]\nat = [nan, 5.0]");
+        let places = &c.general.settings_places;
+        assert_eq!(places.get("a"), Some(&Placed { at: [10.0, -20.0], maximized: true }));
+        assert_eq!(places.get("b"), Some(&Placed { at: [8000.0, 5.0], maximized: false }), "never far off");
+        assert!(!places.contains_key("c"));
+        let again = Config::parse(&c.text().unwrap());
+        assert_eq!(again.general.settings_places, c.general.settings_places);
     }
     #[test]
     fn cards_have_a_place_among_the_islands() {

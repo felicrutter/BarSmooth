@@ -89,9 +89,10 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
+    caption(ui, a);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(CAPTION.0 * 3.0 - 16.0);
     if narrow {
         head.cut_right(10.0);
         ui.field(head.cut_right(200.0).center(200.0, 34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
@@ -105,6 +106,35 @@ pub fn draw(ui: &mut Ui, p: Page) {
         ui.center(tr("Nothing found"), a.center(a.w, 60.0), 13.5, 400, c.dim);
     }
     ui.out.body = Some((a, h + 12.0));
+}
+
+/// The size of each button at the top of the window, as Windows draws them.
+pub const CAPTION: (f32, f32) = (46.0, 32.0);
+/// How high the strip at the top is that moves the window, and whose menu is that of Windows.
+pub const TITLE: f32 = 48.0;
+/// How far in from its sides the window is taken to make it larger or smaller.
+pub const EDGE: f32 = 5.0;
+const SHUT_HOT: smooth_core::color::Color = smooth_core::color::rgb(0xc42b1c);
+
+/// Minimize, Maximize or Restore, and Close, in the top right corner as in every window of Windows.
+fn caption(ui: &mut Ui, a: Rect) {
+    let c = ui.c;
+    let mut row = rect(a.right() - CAPTION.0 * 3.0, a.y, CAPTION.0 * 3.0, CAPTION.1);
+    let shut = row.cut_right(CAPTION.0);
+    if ui.st.close_hot {
+        ui.p.fill(shut, 0.0, SHUT_HOT);
+    }
+    ui.p.icon(g::SHUT, shut, 10.0, if ui.st.close_hot { smooth_core::color::Color::WHITE } else { c.text });
+    // It turns red by itself, so it is not lit as the others are.
+    let s = ui.spot(shut, tr("Close"), 0.0, Act::Close);
+    s.glow = None;
+    s.tip = Some(tr("Close").into());
+    let max = row.cut_right(CAPTION.0);
+    let (glyph, name) = if ui.st.settings_max { (g::RESTORE, tr("Restore")) } else { (g::MAXIMIZE, tr("Maximize")) };
+    ui.p.icon(glyph, max, 10.0, c.text);
+    ui.spot(max, name, 0.0, Act::Maximize);
+    ui.p.icon(g::MINIMIZE, row, 10.0, c.text);
+    ui.spot(row, tr("Minimize"), 0.0, Act::Minimize).tip = Some(tr("Minimize").into());
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
@@ -1526,6 +1556,7 @@ mod tests {
             "general.name",
             "general.welcomed",
             "general.settings_size",
+            "general.settings_places",
             "games.exes",
             "bar.pins",
             "bar.start_pins",

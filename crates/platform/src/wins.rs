@@ -154,6 +154,35 @@ fn window_aumid(h: HWND) -> Option<String> {
         (!t.is_empty()).then_some(t)
     }
 }
+/// Give a window of ours an app id of its own, so that our bar and that of Windows keep it apart from the rest of us, and say how
+/// it is started again: by `command`, under `name`. Before it is first shown, or both have filed it already.
+pub fn own_app(h: isize, aumid: &str, command: &str, name: &str) -> Result<()> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h))?;
+        for (k, v) in [(&PKEY_AppUserModel_ID, aumid), (&PKEY_AppUserModel_RelaunchCommand, command), (&PKEY_AppUserModel_RelaunchDisplayNameResource, name)] {
+            s.SetValue(k, &wide_value(v)?)?;
+        }
+        s.Commit()
+    }
+}
+/// A text as the shell takes it in such a property: `VT_LPWSTR`, not the `VT_BSTR` that a `&str` would become.
+fn wide_value(s: &str) -> Result<windows::Win32::System::Com::StructuredStorage::PROPVARIANT> {
+    use windows::Win32::System::Com::CoTaskMemAlloc;
+    let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    unsafe {
+        let p = CoTaskMemAlloc(wide.len() * 2) as *mut u16;
+        if p.is_null() {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+        // Its memory is freed with it.
+        let mut v = windows::Win32::System::Com::StructuredStorage::PROPVARIANT::default();
+        let inner = &mut *v.Anonymous.Anonymous;
+        inner.vt = windows::Win32::System::Variant::VT_LPWSTR;
+        inner.Anonymous.pwszVal = PWSTR(p);
+        Ok(v)
+    }
+}
 /// What a window of the browser `app` says about its profile: it tells the taskbar how to start its like again.
 pub fn profile(h: isize, app: &str) -> Option<Profile> {
     unsafe {
@@ -1131,6 +1160,12 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_app_id_is_given_as_the_shell_reads_it() {
+        let v = wide_value("Smooth.Settings").unwrap();
+        assert_eq!(unsafe { v.Anonymous.Anonymous.vt }, windows::Win32::System::Variant::VT_LPWSTR);
+        assert_eq!(v.to_string(), "Smooth.Settings");
+    }
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.

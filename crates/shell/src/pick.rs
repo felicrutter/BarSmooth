@@ -12,8 +12,9 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
-fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<String> {
+/// Blocks, so call it on its own thread. `owner`: the settings window when they ask, so that the question stays on top of them
+/// and goes where they go, or 0.
+fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR, owner: isize) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -24,20 +25,20 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
             d.SetFileName(suggest).ok()?;
             d.SetDefaultExtension(w!("toml")).ok()?;
         }
-        d.Show(None).ok()?;
+        d.Show((owner != 0).then_some(HWND(owner as _))).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }
-pub fn picture() -> Option<String> {
-    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
+pub fn picture(owner: isize) -> Option<String> {
+    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null(), owner)
 }
-pub fn program() -> Option<String> {
-    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
+pub fn program(owner: isize) -> Option<String> {
+    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null(), owner)
 }
 /// A file with settings, to write into or to read from.
-pub fn settings(save: bool) -> Option<String> {
+pub fn settings(save: bool, owner: isize) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
-    ask(kind, tr("Settings"), w!("*.toml"), suggest)
+    ask(kind, tr("Settings"), w!("*.toml"), suggest, owner)
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.
