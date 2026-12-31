@@ -40,7 +40,7 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\Smooth
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-; The program writes the one entry in Installed apps ("Smooth") and removes itself from there.
+; The program writes the one entry in Installed apps (shown as "BarSmooth", key "Smooth") and removes itself from there.
 Uninstallable=no
 CreateUninstallRegKey=no
 ; The program ends a running copy itself (--quit); the Restart Manager must not close other apps.
@@ -75,14 +75,14 @@ en.StatusQuit=Closing BarSmooth if it is running...
 en.StatusInstall=Installing BarSmooth...
 en.StartFailed=BarSmooth could not be started to install itself: %1
 en.InstallFailed=BarSmooth was not installed. Setup did not finish; the reason was shown in the message before this one.
-en.FinishedText=BarSmooth is installed and already running.%n%nTo remove it, open Settings › Apps › Installed apps and choose Smooth.
+en.FinishedText=BarSmooth is installed and already running.%n%nTo remove it, open Settings › Apps › Installed apps and choose BarSmooth.
 tr.StatusTitle=BarSmooth kuruluyor
 tr.StatusDescription=BarSmooth kurulurken lütfen bekleyin.
 tr.StatusQuit=BarSmooth çalışıyorsa kapatılıyor...
 tr.StatusInstall=BarSmooth kuruluyor...
 tr.StartFailed=BarSmooth kendini kurmak için başlatılamadı: %1
 tr.InstallFailed=BarSmooth kurulmadı. Kurulum tamamlanmadı; nedeni bundan önceki iletide gösterildi.
-tr.FinishedText=BarSmooth kuruldu ve şu an çalışıyor.%n%nKaldırmak için Ayarlar › Uygulamalar › Yüklü uygulamalar bölümünü açıp Smooth'u seçin.
+tr.FinishedText=BarSmooth kuruldu ve şu an çalışıyor.%n%nKaldırmak için Ayarlar › Uygulamalar › Yüklü uygulamalar bölümünü açıp BarSmooth'u seçin.
 
 [Code]
 var
