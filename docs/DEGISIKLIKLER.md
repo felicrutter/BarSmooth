@@ -9,6 +9,14 @@ Yeni:
 - Sürümler artık bir kurulum programıyla da gelir: `BarSmooth-Setup-<sürüm>.exe`. BarSmooth'u yönetici izni istemeden kurar ve
   başlatır; kurulu olanın üstünde onu günceller. `smooth.exe` de eskisi gibi yayımlanır; program kendini onunla günceller.
 
+Düzeltildi:
+
+- **Değişiklikler nerede görünsün** › **Kapsülün solunda** / **sağında**: kapsülün iki yanında başka adalar olunca hep kapsülün
+  üstüne düşüyor, sol ile sağ aynı görünüyordu. Artık barın çizgisinde yer yoksa barın hemen üstünde, seçilen tarafta açılır.
+  Yalnız ekran o tarafta bitiyorsa öbür tarafa geçer.
+- **Kapsülün içinde, solda** / **sağda**: kapsül ortadaki satırdayken her ses tuşunda bütün satır (uygulamalar dahil) kayıyordu.
+  Artık hiçbir ada kımıldamaz; kapsül büyüyecek yer bulamazsa sesi kendi genişliğinde kendisi gösterir.
+
 ## v0.7.1-bar.11
 
 Yeni:
