@@ -1264,6 +1264,16 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// How wide the words of a notification in the pill are, given the room of what it stands in for.
+fn toast_words(room: f32) -> f32 {
+    if room >= TOAST_LEAST {
+        room.floor()
+    } else {
+        TOAST_W
+    }
+}
+const TOAST_LEAST: f32 = 80.0;
+const TOAST_W: f32 = 240.0;
 /// How wide a key of the music is, and what is before the title.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
@@ -1311,9 +1321,11 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
+    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Toast) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0, 0.0, 0.0);
+        // A notification stands in for what the pill shows when nothing has just happened.
+        let under = if now == Pill::Toast { st.pill_rest() } else { st.pill_below(ctx.monitor) };
+        says(&mut below, st, ctx, under, 0.0, 0.0, 0.0);
         below.x.ceil()
     } else {
         0.0
@@ -1329,7 +1341,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     if st.cramped.get() == Some(ctx.monitor) {
         let long = |give: f32| {
             let mut dry = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-            says(&mut dry, st, ctx, now.clone(), 0.0, 0.0, give);
+            says(&mut dry, st, ctx, now.clone(), wide, 0.0, give);
             dry.x.ceil()
         };
         let whole = long(0.0);
@@ -1671,10 +1683,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
             f.add(32.0, |ui, r| super::note::face(ui, t, r));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             let extra = super::note::extra(f.sh, t);
-            let w = fit(w, 111.0 + if file.is_some() { 30.0 } else { 0.0 } + extra.as_ref().map_or(0.0, |e| e.3 + 6.0));
+            let around = 111.0 + if file.is_some() { 30.0 } else { 0.0 } + extra.as_ref().map_or(0.0, |e| e.3 + 6.0);
+            // However long it is, it neither grows nor shrinks the pill: it is as wide as what was there, or one width for
+            // all of them. The neighbours keep their places, and a click shows the rest.
+            let w = fit(toast_words(wide - around), around);
             // What has just changed beside it takes from the words, as far as they can still be read.
             let w = if give > 0.0 { (w - give).max(60.0).min(w) } else { w };
             f.add(w, |ui, r| {
@@ -2366,6 +2379,46 @@ mod tests {
         assert_eq!(look(8, false, false, true), (g::SAVER[1], c.bad), "nearly empty counts for more");
     }
     #[test]
+    fn a_notification_does_not_move_the_neighbours_however_long_it_is() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(1440.0);
+        let mut st = State::new(Default::default(), plain());
+        let note = |title: &str, body: &str| smooth_platform::notify::Note {
+            id: 1,
+            app: "Mail".into(),
+            aumid: String::new(),
+            title: title.into(),
+            body: body.into(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        let soon = Instant::now() + Duration::from_secs(60);
+        let long = "Are you coming over tonight, or shall we meet in town by the old station at eight?";
+        for music in [true, false] {
+            st.track = music.then(|| crate::state::tests::track("player", true));
+            st.toast = None;
+            let before = pill_width(&st, &sh, ctx);
+            let widths: Vec<f32> = [("Hi", ""), ("A letter", "Soon"), ("A letter from a friend of many years", long)]
+                .into_iter()
+                .map(|(t, b)| {
+                    st.toast = Some(Toast { note: note(t, b), until: soon, to: To::Sender });
+                    assert_eq!(st.pill(ctx.monitor), Pill::Toast);
+                    pill_width(&st, &sh, ctx)
+                })
+                .collect();
+            assert!(widths.iter().all(|w| *w == widths[0]), "one width whatever it says: {widths:?}");
+            if music {
+                assert!((widths[0] - before).abs() <= 1.0, "as wide as the music was: {} and {before}", widths[0]);
+            }
+        }
+    }
+    #[test]
     fn a_short_title_in_a_pill_without_room_lets_the_part_in_and_keeps_the_music() {
         use super::*;
         use std::time::{Duration, Instant};
@@ -2406,6 +2459,10 @@ mod tests {
         ctx.w = 2560.0;
         let mut st = State::new(Default::default(), plain());
         st.track = Some(crate::state::tests::track("player", true));
+        // The notification is as wide as the music, which needs a title long enough to leave it some words.
+        if let Some(t) = &mut st.track {
+            t.title = "A song with a rather long title for the pill".into();
+        }
         st.cfg.pill.changes_at = ChangesAt::InsideRight;
         let soon = Instant::now() + Duration::from_secs(60);
         let note = smooth_platform::notify::Note {
@@ -2428,7 +2485,7 @@ mod tests {
         assert_eq!((st.pill(ctx.monitor), st.inside(ctx.monitor)), (Pill::Toast, Some(Pill::Volume)));
         let part = inside_width(&st, &sh, ctx);
         let mut dry = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
-        says(&mut dry, &st, ctx, Pill::Toast, 0.0, 0.0, part);
+        says(&mut dry, &st, ctx, Pill::Toast, whole, 0.0, part);
         assert!(dry.x.ceil() + part <= whole + 0.5, "the words of the notification give way: {} + {part} > {whole}", dry.x);
         let mut real = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
         pill(&mut real, &st, ctx);
