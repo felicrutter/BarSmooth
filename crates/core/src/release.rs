@@ -6,7 +6,7 @@ use std::fmt;
 /// Where releases come from. BarSmooth: ours, because those of Smooth itself lack our changes and would take the place of them.
 pub const REPO: &str = "felicrutter/BarSmooth";
 /// BarSmooth: which of our builds of this version of Smooth it is. The tag of its release is `v<version>-bar.<BUILD>`.
-pub const BUILD: u32 = 16;
+pub const BUILD: u32 = 17;
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
