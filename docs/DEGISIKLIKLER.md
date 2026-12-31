@@ -2,6 +2,15 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.12
+
+Yeni:
+
+- Sürümler artık bir kurulum programıyla da gelir: `BarSmooth-Setup-<sürüm>.exe`. İndirip açınca alışılmış bir Windows kurulum
+  sihirbazı (Türkçe ya da İngilizce, Windows'un diline göre) BarSmooth'u kurar ve başlatır; yönetici izni istemez. Önceden kurulu
+  olanın üstüne çalıştırınca onu günceller ya da onarır. Kaldırmak yine *Ayarlar › Uygulamalar › Yüklü uygulamalar › Smooth*
+  ile olur. Yalnızca `smooth.exe` dosyası da eskisi gibi yayımlanır; program kendini onunla günceller.
+
 ## v0.7.1-bar.11
 
 Yeni:
