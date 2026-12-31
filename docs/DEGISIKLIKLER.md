@@ -2,6 +2,14 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.21
+
+Eklendi:
+
+- Birden fazla ekran bağlıyken hızlı ayarlardaki parlaklık kaydırıcısının yanında bir ekran düğmesi var. Açılan panelde
+  her ekranın kendi adıyla ayrı bir parlaklık kaydırıcısı bulunur. "Tüm ekranları birlikte değiştir" açıkken herhangi
+  bir kaydırıcı bütün ekranları aynı değere getirir.
+
 ## v0.7.1-bar.20
 
 Düzeltildi:
