@@ -880,7 +880,11 @@ impl App {
     }
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize]) {
-        let front = w.iter().position(|h| *h == self.st.active);
+        // What Windows has in front now. The one that was heard of last can be out of date, and then a click would put
+        // away a window that is not even in front, so that only a second click brings it.
+        let now = wins::root_owner(wins::foreground());
+        let active = if now == 0 || self.screens.iter().any(|s| s.input == now) { self.st.active } else { now };
+        let front = w.iter().position(|h| *h == active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
