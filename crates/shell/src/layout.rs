@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::config::{AtRest, Bar, ChangesAt, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -41,6 +41,28 @@ fn zone(st: &State, i: Island) -> Option<Zone> {
 /// in `ctx.apps`. `grown`: an island that has turned into a panel of that size; the others make room for it. Beside an
 /// upright bar there is room enough without that.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    if st.cramped.get() == Some(ctx.monitor) {
+        st.cramped.set(None);
+    }
+    let places = lay_out(st, sh, ctx, grown);
+    // Nobody makes room at an end of the bar for what has just changed inside the pill: it grows into the free part of its
+    // place and towards the next island, as far as there is room. In the middle its row moves over as it does whenever the
+    // pill grows, but no island and no app goes for it. Where there is no room, the pill says it itself.
+    if st.inside(ctx.monitor).is_none() {
+        return places;
+    }
+    let (apps, end) = (ctx.apps, bar::pill_kept(st, *ctx).is_some());
+    st.cramped.set(Some(ctx.monitor));
+    let rest = lay_out(st, sh, ctx, grown);
+    let others = |v: &[(Island, Rect)]| v.iter().filter(|p| p.0 != Island::Pill).map(|p| (p.0, end.then_some(p.1))).collect::<Vec<_>>();
+    if (others(&places), apps) != (others(&rest), ctx.apps) {
+        return rest;
+    }
+    st.cramped.set(None);
+    ctx.apps = apps;
+    places
+}
+fn lay_out(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
@@ -280,6 +302,42 @@ pub fn beside_pill(st: &State, ctx: Ctx, pill: Option<Rect>, s: (f32, f32)) -> R
     let len = edge.turn(s).0;
     let pill = pill.unwrap_or_else(|| edge.place(screen, Seat { at: alone(st, ctx, len), len, off: st.cfg.bar.distance, deep: bar::PILL_H }));
     above(st, ctx, pill, s, 10.0)
+}
+/// Where the panel of its own that tells what has just changed goes among the islands of a screen, and in which place it
+/// ended up. Next to the pill it is on the bar's line, on the side that was chosen, else on the other one if that one has
+/// room, else over the pill. A bar without the pill has it over the place where the pill would come out alone.
+pub fn moment_at(st: &State, ctx: Ctx, places: &[(Island, Rect)], s: (f32, f32)) -> (ChangesAt, Rect) {
+    let pill = places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1);
+    let sides = match st.changes_at() {
+        ChangesAt::Middle => return (ChangesAt::Middle, against_the_middle(st, ctx, s)),
+        ChangesAt::Left => [ChangesAt::Left, ChangesAt::Right],
+        ChangesAt::Right => [ChangesAt::Right, ChangesAt::Left],
+        _ => [ChangesAt::Above; 2],
+    };
+    let beside = |side: ChangesAt| next_to_pill(st, ctx, places, pill?, s, side == ChangesAt::Right);
+    sides.into_iter().filter(|s| *s != ChangesAt::Above).find_map(|side| Some((side, beside(side)?))).unwrap_or_else(|| (ChangesAt::Above, beside_pill(st, ctx, pill, s)))
+}
+/// On the bar's line beside the pill, as far from it as the islands are from each other: before it, or `after` it. Only if
+/// it is all on the screen and lies on no other island.
+fn next_to_pill(st: &State, ctx: Ctx, places: &[(Island, Rect)], pill: Rect, s: (f32, f32), after: bool) -> Option<Rect> {
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (p, (len, deep)) = (edge.seat(screen, pill), edge.turn(s));
+    let at = if after { p.end() + GAP } else { p.at - GAP - len };
+    let r = edge.place(screen, Seat { at, len, off: p.off, deep });
+    // Not up against another island either.
+    let wide = edge.place(screen, Seat { at: at - GAP / 2.0, len: len + GAP, off: p.off, deep });
+    let free = places.iter().filter(|o| o.0 != Island::Pill).all(|o| !overlap(wide, o.1));
+    (at >= MARGIN && at + len <= edge.turn(screen).0 - MARGIN && free).then_some(r)
+}
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+/// In the middle of the screen against the bar, as far from it as panels are from the pill, as Windows tells the volume.
+fn against_the_middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let len = edge.turn(s).0;
+    let bar = edge.place(screen, Seat { at: ((edge.turn(screen).0 - len) / 2.0).round(), len, off: st.cfg.bar.distance, deep: bar::PILL_H });
+    above(st, ctx, bar, s, 10.0)
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
@@ -824,6 +882,158 @@ mod tests {
             let len = edge.turn(size).0;
             let none = edge.seat(screen, beside_pill(&st, ctx, None, size));
             assert!((none.middle() - alone(&st, ctx, len) - len / 2.0).abs() < 0.01 && (none.off - panel.off).abs() < 0.01, "{edge:?}: {none:?}");
+        }
+    }
+    /// A bar like the one on the main screen: the pill at its left end, the apps and the clock in the middle, music playing.
+    fn pill_at_the_end(w: f32) -> (Ctx, State) {
+        let (ctx, mut st) = screen(w, 1080.0);
+        (st.cfg.bar.left, st.cfg.bar.order) = (vec![Island::Pill], vec![Island::Apps, Island::Status]);
+        st.track = Some(crate::state::tests::track("player", true));
+        st.moment_on = Some(ctx.monitor);
+        (ctx, st)
+    }
+    fn soon() -> Option<std::time::Instant> {
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(60))
+    }
+    #[test]
+    fn the_pill_at_an_end_grows_by_what_has_just_changed_while_nobody_moves() {
+        let sh = shared();
+        let pill = |v: &[(Island, Rect)]| v.iter().find(|i| i.0 == Island::Pill).unwrap().1;
+        let others = |v: &[(Island, Rect)]| v.iter().filter(|i| i.0 != Island::Pill).copied().collect::<Vec<_>>();
+        for w in [2560.0, 1920.0, 1536.0] {
+            for at in [ChangesAt::InsideLeft, ChangesAt::InsideRight] {
+                let (mut ctx, mut st) = pill_at_the_end(w);
+                st.cfg.pill.changes_at = at;
+                let rest = islands(&st, &sh, &mut ctx, None);
+                let apps = ctx.apps;
+                st.volume_until = soon();
+                let told = islands(&st, &sh, &mut ctx, None);
+                let part = bar::inside_width(&st, &sh, ctx);
+                // It keeps to its end and grows towards the middle by the part, which is short; the others stay.
+                assert!((110.0..=150.0).contains(&part), "{part}");
+                assert_eq!((others(&told), ctx.apps, pill(&told).x, st.cramped.get()), (others(&rest), apps, pill(&rest).x, None), "{at:?} on {w}");
+                assert!((pill(&told).w - pill(&rest).w - part).abs() <= 1.0, "{:?} {:?}", pill(&told), pill(&rest));
+                // The pill of another screen goes on as it was.
+                let mut other = Ctx { monitor: 7, ..ctx };
+                assert_eq!(pill(&islands(&st, &sh, &mut other, None)), pill(&rest));
+                // Without room for it, as on a bar full of programs, the pill says it itself, and still nobody moves.
+                st.tasks = (0..60).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+                st.volume_until = None;
+                let full = islands(&st, &sh, &mut ctx, None);
+                let apps = ctx.apps;
+                st.volume_until = soon();
+                let told = islands(&st, &sh, &mut ctx, None);
+                assert_eq!((others(&told), ctx.apps, st.cramped.get()), (others(&full), apps, Some(ctx.monitor)), "{at:?} on {w}");
+                assert_eq!((st.pill(ctx.monitor), st.inside(ctx.monitor), pill(&told).x), (Pill::Volume, None, pill(&full).x));
+                // Once it is over, the pill has room again.
+                st.volume_until = None;
+                islands(&st, &sh, &mut ctx, None);
+                assert_eq!((st.cramped.get(), st.pill(ctx.monitor)), (None, Pill::Media));
+            }
+        }
+    }
+    #[test]
+    fn the_pill_in_the_middle_grows_by_what_has_just_changed_as_long_as_nothing_goes() {
+        let sh = shared();
+        let pill = |v: &[(Island, Rect)]| v.iter().find(|i| i.0 == Island::Pill).unwrap().1;
+        let names = |v: &[(Island, Rect)]| v.iter().map(|i| i.0).collect::<Vec<_>>();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        (st.cfg.bar.order, st.cfg.pill.changes_at) = (vec![Island::Pill, Island::Apps, Island::Status], ChangesAt::InsideLeft);
+        (st.track, st.moment_on) = (Some(crate::state::tests::track("player", true)), Some(ctx.monitor));
+        let rest = islands(&st, &sh, &mut ctx, None);
+        let apps = ctx.apps;
+        st.volume_until = soon();
+        let told = islands(&st, &sh, &mut ctx, None);
+        let part = bar::inside_width(&st, &sh, ctx);
+        // The row makes room, as for a longer song.
+        assert_eq!((names(&told), ctx.apps, st.cramped.get()), (names(&rest), apps, None));
+        assert!(part > 0.0 && (pill(&told).w - pill(&rest).w - part).abs() <= 1.0, "{:?} {:?}", pill(&told), pill(&rest));
+        // On a bar full of programs one would go for it, so the pill says it itself.
+        st.tasks = (0..60).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        st.volume_until = None;
+        let full = islands(&st, &sh, &mut ctx, None);
+        let apps = ctx.apps;
+        st.volume_until = soon();
+        let told = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((names(&told), ctx.apps, st.cramped.get(), st.pill(ctx.monitor)), (names(&full), apps, Some(ctx.monitor), Pill::Volume));
+    }
+    #[test]
+    fn what_has_just_changed_is_told_next_to_the_pill_where_there_is_room() {
+        let sh = shared();
+        let size = (150.0, bar::PILL_H);
+        let place = |st: &mut State, ctx: &mut Ctx, at: ChangesAt| {
+            st.cfg.pill.changes_at = at;
+            let v = islands(st, &sh, ctx, None);
+            let pill = v.iter().find(|i| i.0 == Island::Pill).map(|i| i.1);
+            let (is, r) = moment_at(st, *ctx, &v, size);
+            assert!(on_screen(*ctx, r) && v.iter().all(|o| apart(o.1, r)), "{at:?}: {r:?} over {v:?}");
+            (is, r, pill)
+        };
+        for edge in [Edge::Bottom, Edge::Top] {
+            for end in [Zone::Left, Zone::Right] {
+                let (mut ctx, mut st) = pill_at_the_end(1920.0);
+                st.cfg.bar.edge = edge;
+                if end == Zone::Right {
+                    (st.cfg.bar.left, st.cfg.bar.right) = (vec![], vec![Island::Pill]);
+                }
+                let (near, far) = if end == Zone::Left { (ChangesAt::Right, ChangesAt::Left) } else { (ChangesAt::Left, ChangesAt::Right) };
+                // On the bar's line as deep as the pill, as far from it as the islands are from each other.
+                let (is, r, pill) = place(&mut st, &mut ctx, near);
+                let pill = pill.unwrap();
+                let gap = if near == ChangesAt::Right { r.x - pill.right() } else { pill.x - r.right() };
+                assert!(is == near && (gap - GAP).abs() < 0.01 && (r.y, r.h) == (pill.y, pill.h), "{edge:?} {end:?}: {r:?} beside {pill:?}");
+                // Between the pill and the edge of the screen there is no room: it goes to the other side.
+                let (is, again, _) = place(&mut st, &mut ctx, far);
+                assert_eq!((is, again), (near, r), "{edge:?} {end:?}");
+            }
+            // Among other islands there is room on neither side, and it goes over the pill, where its panels open.
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.edge = edge;
+            st.moment_on = Some(ctx.monitor);
+            for at in [ChangesAt::Left, ChangesAt::Right, ChangesAt::Above] {
+                let (is, r, pill) = place(&mut st, &mut ctx, at);
+                assert_eq!((is, r), (ChangesAt::Above, beside_pill(&st, ctx, pill, size)), "{edge:?} {at:?}");
+            }
+            // And a bar without the pill has it over the place where the pill would come out alone.
+            st.cfg.pill.at_rest = AtRest::Nothing;
+            let (is, r, pill) = place(&mut st, &mut ctx, ChangesAt::Right);
+            assert_eq!((is, r, pill), (ChangesAt::Above, beside_pill(&st, ctx, None, size), None));
+        }
+        // Beside an upright bar it is before the pill or after it, as wide as the bar.
+        for edge in [Edge::Left, Edge::Right] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            spread(&mut st);
+            st.tasks.truncate(3);
+            (st.cfg.bar.edge, st.moment_on) = (edge, Some(ctx.monitor));
+            let screen = (ctx.w, ctx.h);
+            let sign = (46.0, 46.0);
+            for (at, after) in [(ChangesAt::Left, false), (ChangesAt::Right, true)] {
+                st.cfg.pill.changes_at = at;
+                let v = islands(&st, &sh, &mut ctx, None);
+                let pill = edge.seat(screen, v.iter().find(|i| i.0 == Island::Pill).unwrap().1);
+                let (is, r) = moment_at(&st, ctx, &v, sign);
+                let s = edge.seat(screen, r);
+                let gap = if after { s.at - pill.end() } else { pill.at - s.end() };
+                assert!(is == at && (gap - GAP).abs() < 0.01 && s.off == pill.off && v.iter().all(|o| apart(o.1, r)), "{edge:?} {at:?}: {s:?} beside {pill:?}");
+            }
+        }
+    }
+    #[test]
+    fn what_has_just_changed_can_be_told_in_the_middle_of_the_screen() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1080.0, 1920.0)] {
+            for edge in Edge::ALL.iter().copied() {
+                let (mut ctx, mut st) = screen(w, h);
+                (st.cfg.bar.edge, st.cfg.pill.changes_at) = (edge, ChangesAt::Middle);
+                let size = if edge.upright() { (46.0, 160.0) } else { (240.0, bar::PILL_H) };
+                let v = islands(&st, &sh, &mut ctx, None);
+                let (is, r) = moment_at(&st, ctx, &v, size);
+                let (screen, s) = ((w, h), edge.seat((w, h), r));
+                // Along the middle of the bar's edge, just off the bar, whatever is where.
+                let off = st.cfg.bar.distance + bar::PILL_H + 10.0;
+                assert!(is == ChangesAt::Middle && (s.middle() - edge.turn(screen).0 / 2.0).abs() <= 0.5 && (s.off - off).abs() < 0.01, "{edge:?}: {s:?}");
+                assert!(on_screen(ctx, r) && v.iter().all(|o| apart(o.1, r)), "{edge:?}: {r:?}");
+            }
         }
     }
     #[test]

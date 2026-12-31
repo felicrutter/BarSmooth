@@ -580,6 +580,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-card" => What::Menu(Menu::Card),
         "menu-bin" => What::Menu(Menu::RecycleBin),
         "menu-rest" => What::Menu(Menu::AtRest),
+        "menu-changes" => What::Menu(Menu::ChangesAt),
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.first()?.1.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.first()?.1.get(1)?.clone())),
@@ -622,12 +623,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.only = one.map(|_| st.displays[1].key.clone());
                 What::Settings(page(one.unwrap_or(p))?)
             }
-            // What has just changed, told apart while the pill goes on with the music: `bar out.png open=moment-volume`.
+            // What has just changed, told where `pill.changes_at` says while the pill goes on with the music:
+            // `bar out.png open=moment-volume set=pill.changes_at="middle"`. `…-muted`, `…-quiet` and `…-caps-off` too.
             Some(("moment", mode)) => {
                 let soon = Instant::now() + Duration::from_secs(60);
-                (st.cfg.pill.apart, st.moment_on, st.code) = (true, Some(1), None);
+                (st.moment_on, st.code) = (Some(1), None);
                 match mode {
                     "volume" => st.volume_until = Some(soon),
+                    "volume-quiet" => (st.volume_until, st.sound.volume) = (Some(soon), 0.1),
+                    "volume-muted" => (st.volume_until, st.sound.muted) = (Some(soon), true),
+                    "caps-off" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("Off"), until: soon }),
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
@@ -976,8 +981,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     if *w == What::Moment {
-        let pill = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Pill).map(|i| i.1);
-        return layout::beside_pill(st, ctx, pill, views::size(st, sh, ctx, w));
+        let places = layout::islands(st, sh, &mut ctx, None);
+        return layout::moment_at(st, ctx, &places, views::size(st, sh, ctx, w)).1;
     }
     let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
@@ -996,6 +1001,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
     let (mut all, mut beside) = (vec![], None);
     let (w, h) = match list.first() {
         None => {
+            // What has just changed is in the pill unless it is to be told on its own.
+            let open = open.filter(|w| **w != What::Moment || st.apart(ctx.monitor, false).is_some());
             let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));

@@ -192,7 +192,9 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                         String::new()
                     }
                 }
-            } + if st.pill_lies(monitor) { " lies" } else { "" },
+            } + if st.pill_lies(monitor) { " lies" } else { "" }
+                // A part that comes or goes beside what it shows fades, and the rest stays.
+                + &st.inside(monitor).map_or(String::new(), |m| format!(" {m:?}")),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),

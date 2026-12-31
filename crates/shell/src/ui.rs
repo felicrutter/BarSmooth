@@ -259,6 +259,9 @@ pub struct Out {
     pub centre: Option<Rect>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// How much the pill has grown at its left end and at its right one to tell what has just changed, as it is seen,
+    /// whichever way the page is laid out.
+    pub grows: (f32, f32),
 }
 impl Out {
     /// The same on a page of width `w` that is laid out from right to left.

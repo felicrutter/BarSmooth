@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, ChangesAt, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -1301,16 +1301,141 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
+        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0, 0.0);
         below.x.ceil()
     } else {
         0.0
     };
-    says(f, st, ctx, now, wide);
+    let Some(what) = st.inside(ctx.monitor) else { return says(f, st, ctx, now, wide, 0.0) };
+    // The part for what has just changed is at the end that was chosen, whichever way the page is laid out.
+    let left = st.changes_at() == ChangesAt::InsideLeft;
+    let first = left != st.rtl;
+    let part = inside_width(st, f.sh, ctx);
+    if first {
+        inside(f, st, what, true);
+        says(f, st, ctx, now, wide, 0.0);
+    } else {
+        says(f, st, ctx, now, wide, part);
+        inside(f, st, what, false);
+    }
+    if let Some(ui) = &mut f.ui {
+        ui.out.grows = if left { (part, 0.0) } else { (0.0, part) };
+    }
+}
+/// How much wider the pill of that screen is than what it shows, for the part that tells what has just changed beside it.
+pub fn inside_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
+    let Some(what) = st.inside(ctx.monitor).filter(|_| !st.cfg.bar.edge.upright()) else { return 0.0 };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    inside(&mut f, st, what, true);
+    f.x.ceil()
+}
+/// What has just changed, in a part of the pill at one of its ends, on the pill's own glass. A thin line keeps it from what
+/// the pill goes on showing. `first`: it comes before that.
+fn inside(f: &mut Flow, st: &State, what: Pill, first: bool) {
+    if !first {
+        f.gap(4.0);
+        divider(f);
+    }
+    f.gap(if first { 14.0 } else { 10.0 });
+    in_short(f, st, what);
+    f.gap(if first { 10.0 } else { 14.0 });
+    if first {
+        divider(f);
+        f.gap(4.0);
+    }
+    f.x = f.x.ceil();
+}
+fn divider(f: &mut Flow) {
+    let line = if f.c.dark { f.c.text.alpha(0.14) } else { Color::BLACK.alpha(0.12) };
+    f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, line));
+}
+/// What has just changed, as short as it can be said: a sign, and how far it is or how it is now.
+fn in_short(f: &mut Flow, st: &State, what: Pill) {
+    let c = f.c;
+    // The number keeps its place while it changes, and a name ends where the part would get too long.
+    let words = |f: &mut Flow, s: &str, like: &str, col: Color| {
+        let w = (f.wide(s, 12.0, 600).max(f.wide(like, 12.0, 600)).ceil() + 1.0).clamp(28.0, 96.0);
+        let up = f.sh.baseline(s, 12.0, 600) - f.sh.baseline("0", 13.0, 400);
+        f.add(w, |ui, r| ui.text(s, r.offset(0.0, -up), 12.0, 600, col));
+    };
+    // The colour of the music, a little darker on a light pill.
+    let col = if c.dark { music_color(st) } else { music_color(st).mix(Color::BLACK, 0.18) };
+    let bar = |f: &mut Flow, v: f32| {
+        f.add(40.0, |ui, r| {
+            let b = rect(r.x, (r.cy() - 2.0).round(), r.w, 4.0);
+            ui.p.fill(b, 2.0, c.track);
+            if v > 0.0 {
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(4.0), b.h), 2.0, col);
+            }
+        });
+    };
+    match what {
+        Pill::Volume => {
+            let muted = st.louder.is_none() && st.sound.muted;
+            let v = st.louder.as_ref().map_or(if muted { 0.0 } else { st.sound.volume }, |l| l.1);
+            match &st.louder {
+                Some((id, _)) => f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(16.0, 16.0))),
+                None if muted => f.icon(g::MUTE, 16.0, c.dim),
+                None => f.icon(speaker(v), 16.0, c.text),
+            }
+            f.gap(8.0);
+            bar(f, v);
+            f.gap(8.0);
+            if muted {
+                words(f, tr("Muted"), &percent(1.0), c.dim);
+            } else {
+                words(f, &percent(v), &percent(1.0), c.text);
+            }
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return };
+            f.icon(g::SUN, 16.0, c.text);
+            f.gap(8.0);
+            bar(f, v);
+            f.gap(8.0);
+            words(f, &percent(v), &percent(1.0), c.text);
+        }
+        Pill::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return };
+            f.icon(g::KEYBOARD, 16.0, c.text);
+            f.gap(8.0);
+            words(f, &l.short, "", c.text);
+        }
+        Pill::Hint => {
+            let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
+            // A lock key says only whether it is on; another sound output only its own name.
+            let (on, off) = (*how == tr("On"), *how == tr("Off"));
+            f.icon(
+                *glyph,
+                16.0,
+                if on {
+                    c.accent
+                } else if off {
+                    c.dim
+                } else {
+                    c.text
+                },
+            );
+            f.gap(8.0);
+            let says = if how.is_empty() { what.split(" (").next().unwrap_or(what).trim() } else { *how };
+            words(f, says, "", if off { c.dim } else { c.text });
+        }
+        _ => {}
+    }
+}
+/// The speaker, with a wave below half the volume and two from there.
+fn speaker(v: f32) -> char {
+    match (v * 100.0).round() as u32 {
+        0 => g::VOLUME[0],
+        1..=49 => g::VOLUME[1],
+        _ => g::VOLUME[2],
+    }
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
-fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
+/// `after`: what the pill has beside it at its far end, which is no part of what it says.
+fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32) {
     let c = f.c;
+    let start = f.x;
     let kept = pill_kept(st, ctx).unwrap_or(f32::INFINITY);
     // Words give way to what is `beside` them, as far as they can still be read.
     let fit = |w: f32, beside: f32| w.min((kept - beside).max(60.0).floor());
@@ -1369,9 +1494,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let (small, far) = (small(st), (st.cfg.pill.progress && t.duration > 0.0).then(|| (t.now() / t.duration) as f32));
             if let Some(far) = far.filter(|_| !small) {
                 f.add(0.0, |ui, _| {
-                    // Along the straight part of the edge.
+                    // Along the straight part of the edge, under the music only.
                     let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+                    let (from, to) = (start.max(a.h / 2.0), (a.w - after).min(a.w - a.h / 2.0));
+                    let line = rect(from, a.h - 4.5, to - from, 2.0);
                     ui.p.fill(line, 1.0, c.track);
                     ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * far).max(2.0), line.h), line), 1.0, music_color(st));
                 });
@@ -1444,7 +1570,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     }
                 });
             }
-            f.x = keys.width;
+            f.x = start + keys.width;
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -1722,19 +1848,32 @@ fn moment(f: &mut Flow, st: &State, what: Pill, wide: f32, kept: f32) {
         _ => {}
     }
 }
-/// The panel beside the pill that tells what has just changed, when the pill goes on with what it says. It says it as the
-/// pill would, in a piece of glass as deep.
+/// The panel of its own that tells what has just changed, while the pill goes on with what it says. It says it as the pill
+/// would, in a piece of glass as deep. Next to the pill, on the bar's line, it is as short as it can be, and on an upright
+/// bar a round sign, as the pill is there.
 pub fn moment_size(st: &State, sh: &Shared) -> (f32, f32) {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
-    if let Some(what) = st.moment() {
-        moment(&mut f, st, what, 0.0, f32::INFINITY);
-    }
+    told(&mut f, st);
     f.size()
 }
 pub fn moment_panel(ui: &mut Ui) {
     let (st, sh) = (ui.st, ui.p.shared());
+    told(&mut Flow { ui: Some(ui), sh, c: st.pal, x: 0.0, h: PILL_H, down: false }, st);
+}
+fn told(f: &mut Flow, st: &State) {
     let Some(what) = st.moment() else { return };
-    moment(&mut Flow { ui: Some(ui), sh, c: st.pal, x: 0.0, h: PILL_H, down: false }, st, what, 0.0, f32::INFINITY);
+    match st.changes_at() {
+        ChangesAt::Left | ChangesAt::Right if st.cfg.bar.edge.upright() => {
+            f.down = true;
+            brief(f, st, what);
+        }
+        ChangesAt::Left | ChangesAt::Right => {
+            f.gap(14.0);
+            in_short(f, st, what);
+            f.gap(14.0);
+        }
+        _ => moment(f, st, what, 0.0, f32::INFINITY),
+    }
 }
 /// What it is called, for those who cannot see it.
 pub fn moment_name(st: &State) -> String {
@@ -2137,6 +2276,66 @@ mod tests {
         assert_eq!(look(100, false, true, false), (g::CHARGING[10], c.text), "full and plugged in all day is no news");
         assert_eq!(look(18, false, false, true), (g::SAVER[2], c.warn));
         assert_eq!(look(8, false, false, true), (g::SAVER[1], c.bad), "nearly empty counts for more");
+    }
+    #[test]
+    fn what_has_just_changed_is_said_short_inside_the_pill() {
+        use super::*;
+        use crate::state::Hint;
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        (st.cfg.pill.changes_at, st.moment_on) = (ChangesAt::InsideRight, Some(ctx.monitor));
+        let soon = Instant::now() + Duration::from_secs(60);
+        let music = pill_width(&st, &sh, ctx);
+        assert_eq!(inside_width(&st, &sh, ctx), 0.0, "nothing has changed");
+        let layout = |id, language: &str, region: &str| smooth_core::keyboard::Layout { id, language: language.into(), region: region.into(), ..Default::default() };
+        st.keyboard.layouts = vec![layout(1, "en", "US"), layout(2, "tr", "TR")];
+        smooth_core::keyboard::label(&mut st.keyboard.layouts);
+        st.keyboard.id = 2;
+        let mut parts = vec![];
+        for (n, change) in ["quiet", "loud", "muted", "light", "caps", "keyboard", "output"].into_iter().enumerate() {
+            (st.volume_until, st.light, st.keyboard_until, st.hint, st.sound.muted) = (None, None, None, None, false);
+            match change {
+                "quiet" => (st.volume_until, st.sound.volume) = (Some(soon), 0.1),
+                "loud" => (st.volume_until, st.sound.volume) = (Some(soon), 1.0),
+                "muted" => (st.volume_until, st.sound.muted) = (Some(soon), true),
+                "light" => st.light = Some((0.7, soon)),
+                "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
+                "keyboard" => st.keyboard_until = Some(soon),
+                _ => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones with a name far too long for any part (WH-900)".into(), how: "", until: soon }),
+            }
+            let part = inside_width(&st, &sh, ctx);
+            // Short, and the music beside it stays as it was.
+            assert!((70.0..=170.0).contains(&part) && (pill_width(&st, &sh, ctx) - music - part).abs() <= 1.0, "{change}: {part}");
+            parts.push(part);
+            if n == 0 {
+                // Only on the screen in use, and not beside an upright bar, which tells it next to the pill.
+                assert_eq!(inside_width(&st, &sh, Ctx { monitor: 3, ..ctx }), 0.0);
+                st.cfg.bar.edge = Edge::Left;
+                assert_eq!(inside_width(&st, &sh, ctx), 0.0);
+                st.cfg.bar.edge = Edge::Bottom;
+            }
+        }
+        // The volume keeps its part whatever it is, and a long name is cut short.
+        assert!(parts[0] == parts[1] && parts[6] <= 170.0, "{parts:?}");
+    }
+    #[test]
+    fn a_panel_next_to_the_pill_is_as_short_as_it_can_be() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        st.cfg.pill.changes_at = ChangesAt::Above;
+        let above = moment_size(&st, &sh);
+        st.cfg.pill.changes_at = ChangesAt::Right;
+        let next = moment_size(&st, &sh);
+        assert!(next.1 == PILL_H && next.0 < above.0 && next.0 <= 160.0, "{next:?} {above:?}");
+        // Beside an upright bar it is a round sign, as the pill is there.
+        st.cfg.bar.edge = Edge::Right;
+        let sign = moment_size(&st, &sh);
+        assert!(sign.0 == sign.1 && sign.0 <= 60.0, "{sign:?}");
     }
     #[test]
     fn codes_are_split_in_half() {

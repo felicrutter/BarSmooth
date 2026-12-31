@@ -5,7 +5,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::cards::{Consent, Id};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, ChangesAt, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -112,6 +112,8 @@ pub enum Menu {
     Keyboard,
     /// What the pill can show at rest.
     AtRest,
+    /// Where what has just changed can show.
+    ChangesAt,
     /// What the web is searched with.
     Engine,
     /// The drives the disk island can be about.
@@ -744,6 +746,8 @@ pub struct State {
     pub told_until: Option<Instant>,
     /// The screen where a panel is open in the place an upright pill would lie down in.
     pub no_place: Cell<Option<isize>>,
+    /// The screen whose pill at an end of the bar has no room to grow by what has just changed, see `layout::islands`.
+    pub cramped: Cell<Option<isize>>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
@@ -828,8 +832,8 @@ pub struct State {
     pub size: Option<f32>,
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
-    /// The screen that tells beside its pill what has just changed, when that is told apart. None: no screen, as there
-    /// was none to see it on.
+    /// The screen that tells what has just changed, when that is not told in every pill: the one in use. None: no screen,
+    /// as there was none to see it on.
     pub moment_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
@@ -965,6 +969,7 @@ impl State {
             song_until: None,
             told_until: None,
             no_place: Cell::new(None),
+            cramped: Cell::new(None),
             lyrics: None,
             light: None,
             hint: None,
@@ -1380,7 +1385,31 @@ impl State {
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
-        self.moment().filter(|_| !self.cfg.pill.apart).unwrap_or_else(|| self.pill_below(monitor))
+        let own = match self.changes_at() {
+            ChangesAt::Pill => true,
+            // A pill that is not there at all comes out to say it, as it always did, and so does one without room to grow.
+            ChangesAt::InsideLeft | ChangesAt::InsideRight => {
+                self.moment_on == Some(monitor) && (self.cramped.get() == Some(monitor) || self.cfg.pill.at_rest == AtRest::Nothing && self.pill_below(monitor) == Pill::Idle)
+            }
+            _ => false,
+        };
+        self.moment().filter(|_| own).unwrap_or_else(|| self.pill_below(monitor))
+    }
+    /// Where what has just changed is told, as chosen and as the bar allows: the pill of an upright bar cannot grow along
+    /// it, so what would go inside it goes next to it, before or after.
+    pub fn changes_at(&self) -> ChangesAt {
+        match self.cfg.pill.changes_at {
+            ChangesAt::InsideLeft if self.cfg.bar.edge.upright() => ChangesAt::Left,
+            ChangesAt::InsideRight if self.cfg.bar.edge.upright() => ChangesAt::Right,
+            at => at,
+        }
+    }
+    /// What the pill of that screen tells in the part it grows by, beside what it goes on showing. Only on the screen in
+    /// use; the pills of the others stay as they are.
+    pub fn inside(&self, monitor: isize) -> Option<Pill> {
+        let what = self.moment()?;
+        let inside = matches!(self.changes_at(), ChangesAt::InsideLeft | ChangesAt::InsideRight);
+        (inside && self.moment_on == Some(monitor) && self.pill(monitor) != what).then_some(what)
     }
     /// What has just changed and is told for a moment: the volume, the brightness, the language, or something small.
     pub fn moment(&self) -> Option<Pill> {
@@ -1397,10 +1426,12 @@ impl State {
             None
         }
     }
-    /// What the panel beside the pill of that screen tells, when what has just changed is told apart. `full`: something is
-    /// full screen there, and over that, as in the pill, only the volume and the brightness are told.
+    /// What the panel of its own tells on that screen, when what has just changed is told in one: next to the pill, over
+    /// it, or in the middle. `full`: something is full screen there, and over that, as in the pill, only the volume and the
+    /// brightness are told.
     pub fn apart(&self, monitor: isize, full: bool) -> Option<Pill> {
-        let what = self.moment().filter(|_| self.cfg.pill.apart && self.moment_on == Some(monitor))?;
+        let panel = matches!(self.changes_at(), ChangesAt::Left | ChangesAt::Right | ChangesAt::Above | ChangesAt::Middle);
+        let what = self.moment().filter(|_| panel && self.moment_on == Some(monitor))?;
         (!full || matches!(what, Pill::Volume | Pill::Light)).then_some(what)
     }
     /// What it shows when that moment is over.
@@ -1766,7 +1797,7 @@ pub mod tests {
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         st.moment_on = Some(1);
         assert_eq!((st.pill(1), st.apart(1, false)), (Pill::Volume, None), "as it always was");
-        st.cfg.pill.apart = true;
+        st.cfg.pill.changes_at = ChangesAt::Above;
         assert_eq!((st.pill(1), st.apart(1, false)), (Pill::Media, Some(Pill::Volume)));
         // On the screen in use only, and over a video as well, as in the pill.
         assert_eq!([st.pill(2), st.pill(1)], [Pill::Media, Pill::Media]);
@@ -1777,7 +1808,7 @@ pub mod tests {
     #[test]
     fn a_change_told_apart_lasts_its_moment_and_gives_way_to_the_next() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        (st.cfg.pill.apart, st.moment_on) = (true, Some(2));
+        (st.cfg.pill.changes_at, st.moment_on) = (ChangesAt::Middle, Some(2));
         let soon = Instant::now() + Duration::from_secs(60);
         st.light = Some((0.4, soon));
         assert_eq!([st.apart(1, false), st.apart(2, false)], [None, Some(Pill::Light)]);
@@ -1789,6 +1820,41 @@ pub mod tests {
         // Once its time is up there is nothing left, and nothing that waits for it.
         st.hint.as_mut().unwrap().until = Instant::now();
         assert_eq!((st.moment(), st.apart(2, false)), (None, None));
+    }
+    #[test]
+    fn the_pill_of_the_screen_in_use_grows_to_tell_what_has_changed() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.track = Some(track("player", true));
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        (st.cfg.pill.changes_at, st.moment_on) = (ChangesAt::InsideLeft, Some(1));
+        // The music goes on in all of them, and the one in use tells the volume beside it. No panel of its own.
+        assert_eq!([st.pill(1), st.pill(2)], [Pill::Media, Pill::Media]);
+        assert_eq!([st.inside(1), st.inside(2), st.apart(1, false)], [Some(Pill::Volume), None, None]);
+        // A pill that has nothing else to say and is not there comes out with it, on that screen only.
+        (st.track, st.cfg.pill.at_rest) = (None, AtRest::Nothing);
+        assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Idle]);
+        assert_eq!((st.inside(1), st.pill_away(1), st.pill_away(2)), (None, false, true));
+        // Once it is over the part goes, and nothing waits for it.
+        st.volume_until = Some(Instant::now());
+        assert_eq!((st.inside(1), st.pill(1)), (None, Pill::Idle));
+    }
+    #[test]
+    fn an_upright_bar_tells_beside_its_pill_what_would_be_inside() {
+        use smooth_core::config::Edge;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.light = Some((0.4, Instant::now() + Duration::from_secs(60)));
+        st.moment_on = Some(1);
+        let at = |st: &State| (st.changes_at(), st.inside(1), st.apart(1, false));
+        for (edge, chosen, is) in [
+            (Edge::Left, ChangesAt::InsideLeft, ChangesAt::Left),
+            (Edge::Right, ChangesAt::InsideRight, ChangesAt::Right),
+            (Edge::Top, ChangesAt::InsideRight, ChangesAt::InsideRight),
+            (Edge::Left, ChangesAt::Middle, ChangesAt::Middle),
+        ] {
+            (st.cfg.bar.edge, st.cfg.pill.changes_at) = (edge, chosen);
+            let inside = matches!(is, ChangesAt::InsideLeft | ChangesAt::InsideRight);
+            assert_eq!(at(&st), (is, inside.then_some(Pill::Light), (!inside).then_some(Pill::Light)), "{edge:?} {chosen:?}");
+        }
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

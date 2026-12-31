@@ -370,6 +370,19 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
     ]
 }
 
+/// The places for what has just changed, with their names.
+pub fn changes_at() -> [(ChangesAt, &'static str); 7] {
+    [
+        (ChangesAt::Pill, tr("In the pill")),
+        (ChangesAt::InsideLeft, tr("Inside the pill, on the left")),
+        (ChangesAt::InsideRight, tr("Inside the pill, on the right")),
+        (ChangesAt::Left, tr("Next to the pill, on the left")),
+        (ChangesAt::Right, tr("Next to the pill, on the right")),
+        (ChangesAt::Above, tr("Above the pill")),
+        (ChangesAt::Middle, tr("In the middle, like Windows")),
+    ]
+}
+
 /// How much of the limits the bar can show.
 pub fn details() -> [(Detail, &'static str); 5] {
     [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
@@ -471,7 +484,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
-            "pill.apart",
+            "pill.changes_at",
             "pill.music",
             "pill.small",
             "pill.keys",
@@ -1021,7 +1034,10 @@ fn pill(l: &mut List) {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
-    l.toggle(tr("Changes beside the pill"), tr("The pill keeps the music, and the volume and other changes show next to it"), cfg.pill.apart, |c| c.pill.apart ^= true);
+    let places = changes_at();
+    let widest = places.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
+    let label = places.iter().find(|r| r.0 == cfg.pill.changes_at).map_or("", |r| r.1);
+    l.select(tr("Where changes show"), tr("Volume, brightness and other short changes"), label, widest, Menu::ChangesAt);
 }
 
 fn apps(l: &mut List) {

@@ -16,7 +16,8 @@ use smooth_core::arrival::{Arrival, Seen};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, ChangesAt, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn,
+    Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -2384,7 +2385,8 @@ impl App {
         if s.edge.upright() {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
-        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
+        // What has just changed beside the music is not a part of it.
+        (self.st.cfg.pill.keys && what == Pill::Media).then(|| (s.m.id, f.rect.w - bar::inside_width(&self.st, &self.gfx.shared, s.ctx)))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
@@ -2407,8 +2409,8 @@ impl App {
             self.dirty |= topic::PILL;
         }
     }
-    /// Of the small things that change the pill says only the last one. Told apart from it, that is on one screen: the one
-    /// whose bar is being turned at, or else the one in use. On none while nobody can see one, as on the lock screen.
+    /// Of the small things that change the pill says only the last one. Unless every pill says it, that is on one screen:
+    /// the one whose bar is being turned at, or else the one in use. On none while nobody can see one, as on the lock screen.
     pub fn hush(&mut self) {
         self.st.hush();
         let at = self.hover.as_ref().and_then(|h| self.screens.iter().find(|s| s.input == h.0)).map(|s| s.m.id);
@@ -2779,12 +2781,17 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        // What has just changed may be told apart, and then it is no news for the pill.
-        let apart = st.cfg.pill.apart;
-        let shot = st.shot.is_some_and(|s| s.until > now) || !apart && st.hint.as_ref().is_some_and(|h| h.until > now);
+        // What has just changed may be told in a panel of its own, and then it is no news for the pill. Inside it, it is,
+        // but only on the screen in use.
+        let told_here = match st.changes_at() {
+            ChangesAt::Pill => true,
+            ChangesAt::InsideLeft | ChangesAt::InsideRight => st.moment_on == Some(monitor),
+            _ => false,
+        };
+        let shot = st.shot.is_some_and(|s| s.until > now) || told_here && st.hint.as_ref().is_some_and(|h| h.until > now);
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
-        let typing = !apart && st.keyboard_until.is_some_and(|t| t > now);
-        let level = !apart && [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let typing = told_here && st.keyboard_until.is_some_and(|t| t > now);
+        let level = told_here && [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)

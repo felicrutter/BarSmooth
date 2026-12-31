@@ -9,7 +9,7 @@ use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
@@ -588,12 +588,15 @@ impl Page {
         }
         // An island a little different: the new picture is there before the old one goes, so what is in both does not move.
         let soft = swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero();
+        let (was, mut old_picture) = (self.out.grows, None);
         if soft {
             let new = cx.gfx.layer()?;
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
             fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-            self.part_out(cx, old.visual.cast()?, true)?;
+            let old: Visual = old.visual.cast()?;
+            old_picture = Some(old.clone());
+            self.part_out(cx, old, true)?;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -602,6 +605,22 @@ impl Page {
             out = ui.done();
         })?;
         self.out = out;
+        if let Some(old) = &old_picture {
+            let is = self.out.grows;
+            // A part that has come or gone at the left end of the pill moves what it goes on showing, in the old picture too.
+            if is.0 != was.0 {
+                old.SetOffset(Vector3 { X: (is.0 - was.0) * k, Y: 0.0, Z: 0.0 })?;
+            }
+            // One that comes shows once the pill has begun to grow for it. Until then the old picture stays as it was.
+            if is.0 + is.1 > was.0 + was.1 {
+                let (late, time) = (cx.motion.content_out(), cx.motion.content_in());
+                fade(&self.chrome.visual, Some(0.0), 1.0, time, late)?;
+                fade(old, None, 0.0, late, late + time.mul_f32(0.5))?;
+                if let Some(g) = self.gone.iter_mut().rev().find(|g| g.1 == *old) {
+                    g.2 = Instant::now() + late * 2 + time;
+                }
+            }
+        }
         self.parts(cx, soft)?;
         self.sprites(cx)?;
         let (mut body, mut day) = (self.body.take(), self.day.take());
@@ -1180,6 +1199,8 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// The point that stays while the glass grows, as long as nothing grows at one end only.
+    rest: (f32, f32),
 }
 
 impl Surface {
@@ -1191,7 +1212,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, rest: anchor };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1242,6 +1263,12 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
+        // While the pill grows or shrinks by a part at one end, what it goes on showing holds on to the other end and does
+        // not move with the glass. Anything else grows from where it rests.
+        let (grew, pill) = (self.page.out.grows, !other && *what == What::Island(Island::Pill));
+        if sized && (!pill || grew == (0.0, 0.0)) {
+            self.glass.set_anchor(self.rest.0, self.rest.1)?;
+        }
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
@@ -1275,6 +1302,10 @@ impl Surface {
             entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
+        }
+        let grows = self.page.out.grows;
+        if pill && grows != grew {
+            self.glass.set_anchor(if grows.0 != grew.0 { 1.0 } else { 0.0 }, self.rest.1)?;
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)

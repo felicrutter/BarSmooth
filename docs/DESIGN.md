@@ -226,12 +226,20 @@ The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then l
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
-With `pill.apart` the pill goes on with the music, and what has just changed (the volume, the brightness, a lock key, the language, the sound
-output) is told in a small panel of its own (`What::Moment`, `layout::beside_pill`): on the side where the pill's panels open, or where the pill
-would be on a bar without one. Only one screen tells it, that of the bar under the pointer, else the one in use, the same that `TellOn::Used`
-picks (`App::in_use`); while the screens are locked or off, none. Over a full screen it says what the pill would, the volume and the brightness.
-It is drawn in the window that shows, never in the region that takes input, so a click goes to what lies below, and nothing is focused, activated
-or closed. It lies below an open panel, like a card. It ends at the time of the moment, through the one due time of the pill, and no timer is left.
+`pill.changes_at` says where what has just changed (the volume, the brightness, a lock key, the language, the sound output) is told. In the
+pill (the default), the pill tells it in place of what it shows. Inside the pill, on the left or on the right, the pill of the screen in use grows
+by a short part at that end (`bar::inside_width`) and the music goes on beside it, behind a thin line; the glass is held at its other end while it
+grows, so the music does not move, and the part fades in once the pill has begun to widen. At an end of the bar nobody makes room for it: when the
+pill could not grow without another island moving, or with fewer apps on the bar, the screen is `cramped` for that moment and the pill tells it as
+it would in the pill (`layout::islands`). On an upright bar the pill cannot grow, so it is told next to it. The other places have a small panel of
+their own (`What::Moment`, `layout::moment_at`): next to the pill, on its left or right on the line of the bar and as high as the pill (before or
+after it on an upright bar), on the other side where an island or the edge of the screen is in the way, and above the pill where neither side has
+room; above the pill, on the side where the pill's panels open, or where the pill would be on a bar without one (`layout::beside_pill`); or in the
+middle, like Windows, at the middle of the screen just off the bar. Only one screen tells it, that of the bar under the pointer, else the one in
+use, the same that `TellOn::Used` picks (`App::in_use`); while the screens are locked or off, none. Over a full screen it says what the pill would,
+the volume and the brightness, and in a game nothing. The panel is drawn in the window that shows, never in the region that takes input, so a click
+goes to what lies below, and nothing is focused, activated or closed. It lies below an open panel, like a card, and above the settings, which are a
+window like any other. It ends at the time of the moment, through the one due time of the pill, and no timer is left.
 
 ## The settings
 

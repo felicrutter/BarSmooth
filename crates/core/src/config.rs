@@ -109,6 +109,14 @@ choice!(
     AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
 );
 choice!(
+    /// Where what has just changed shows: the volume, the brightness, a lock key, the language, the sound output. `Pill`:
+    /// instead of what the pill shows. `InsideLeft`, `InsideRight`: in a part the pill grows by at that end, beside what it
+    /// shows. `Left`, `Right`: in a small panel of its own on the bar's line, beside the pill (before and after it on an
+    /// upright bar). `Above`: in one away from the bar, over the pill (under it on a top bar, beside it on an upright one).
+    /// `Middle`: in one in the middle of the screen, against the bar, as Windows does.
+    ChangesAt { Pill, InsideLeft, InsideRight, Left, Right, Above, Middle }
+);
+choice!(
     /// How the virtual desktops look on their island.
     Desks { Dots, Numbers }
 );
@@ -1006,10 +1014,8 @@ pub struct PillCfg {
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
-    /// What has just changed (the volume, the brightness, a lock key, the
-    /// language, the sound output) shows in a small panel of its own beside
-    /// the pill, which keeps showing what it showed.
-    pub apart: bool,
+    /// Where what has just changed shows.
+    pub changes_at: ChangesAt,
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
@@ -1354,7 +1360,7 @@ impl Default for PillCfg {
             words: String::new(),
             brightness: true,
             changes: false,
-            apart: false,
+            changes_at: ChangesAt::Pill,
             music: true,
             quiet: vec![],
             small: false,
@@ -1539,6 +1545,10 @@ impl Config {
         // Up to 0.6 a week began on Monday or on Sunday, whatever Windows said.
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
+        }
+        // Up to 0.7.1-bar.10 what had just changed was in the pill, or with `apart` in a panel over it.
+        if t.get("pill").filter(|p| p.get("changes_at").is_none()).and_then(|p| p.get("apart")?.as_bool()) == Some(true) {
+            c.pill.changes_at = ChangesAt::Above;
         }
         c.repair();
         c
@@ -1796,6 +1806,13 @@ mod tests {
         let week = |t: &str| Config::parse(t).general.week;
         assert_eq!([week(""), week("[general]\nweek_starts_monday = true"), week("[general]\nweek_starts_monday = false")], [Week::Auto, Week::Monday, Week::Sunday]);
         assert_eq!(week("[general]\nweek_starts_monday = true\nweek = \"saturday\""), Week::Saturday, "what was chosen since counts");
+    }
+    #[test]
+    fn changes_show_where_they_did() {
+        let at = |t: &str| Config::parse(t).pill.changes_at;
+        assert_eq!([at(""), at("[pill]\napart = true"), at("[pill]\napart = false")], [ChangesAt::Pill, ChangesAt::Above, ChangesAt::Pill]);
+        assert_eq!(at("[pill]\napart = true\nchanges_at = \"inside-left\""), ChangesAt::InsideLeft, "what was chosen since counts");
+        assert_eq!(at("[pill]\nchanges_at = \"middle\""), ChangesAt::Middle);
     }
     #[test]
     fn not_every_calendar_can_be_the_main_one() {

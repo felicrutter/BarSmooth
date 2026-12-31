@@ -2,6 +2,27 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.11
+
+Yeni:
+
+- *Ayarlar › Adalar › Kapsül* bölümünde, Küçük değişiklikler'in altında **Değişiklikler kapsülün yanında** anahtarının yerine bir
+  seçim geldi: **Değişiklikler nerede görünsün**. Ses düzeyi, parlaklık, Caps Lock / Num Lock, klavye dili ve ses çıkışı değişince
+  bunun nerede görüneceğini seçer:
+  - **Kapsülde** (varsayılan): kapsül, o an gösterdiğinin yerine değişikliği gösterir; önceden olduğu gibi.
+  - **Kapsülün içinde, solda** veya **sağda**: müzik yerinde kalır, kapsül o uçta kısa bir parça kadar genişler. Parçada simge, ince
+    bir düzey çubuğu ve değer (ör. %62, Ses kapalı, Açık / Kapalı, klavye dili, ses çıkışının adı) görünür; müzikten ince bir çizgiyle
+    ayrılır ve süre bitince kapsül eski boyuna döner. Çubuğun ucundaki kapsül yer yoksa genişlemez, değişikliği kendisi gösterir;
+    hiçbir ada yerinden oynamaz. Dikey çubukta parça kapsülün yanında küçük bir panelde görünür.
+  - **Kapsülün solunda** veya **sağında**: kapsülle aynı yükseklikte, onun 8 piksel yanında küçük ayrı bir panel. Seçilen tarafta ekranın
+    kenarı ya da başka bir ada varsa öbür tarafa, iki tarafta da yer yoksa kapsülün üstüne geçer. Dikey çubukta kapsülün önünde
+    veya arkasında durur.
+  - **Kapsülün üstünde**: önceki "Değişiklikler kapsülün yanında" paneli. Bu anahtarı açmış olanlarda seçim kendiliğinden bu olur.
+  - **Ortada, Windows'taki gibi**: kullanılan ekranın ortasında, çubuğun hemen üstünde (üst çubukta altında, dikey çubukta yanında).
+
+  Değişiklik yalnızca kullanılan ekranda görünür, tıklamaları altındakine bırakır, açık panelleri kapatmaz ve ayarlar penceresinin
+  üstünde kalır. Oyunda görünmez, tam ekranda yalnızca ses düzeyi ve parlaklık görünür, kilit ekranında hiçbir şey görünmez.
+
 ## v0.7.1-bar.10
 
 Yeni:

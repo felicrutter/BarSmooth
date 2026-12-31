@@ -896,10 +896,11 @@ impl Overlay {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        // Beside the pill, as it is now, or where it would be.
-        let moment = st.apart(self.m.id, self.kept_off).map(|_| {
-            let pill = places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1);
-            Panel { what: What::Moment, monitor: self.m.id, from: layout::beside_pill(st, self.ctx, pill, views::size(st, &sh, self.ctx, &What::Moment)) }
+        // Beside the pill, as it is now, or where it would be, or in the middle.
+        let moment = st.apart(self.m.id, self.kept_off).map(|_| Panel {
+            what: What::Moment,
+            monitor: self.m.id,
+            from: layout::moment_at(st, self.ctx, &places, views::size(st, &sh, self.ctx, &What::Moment)).1,
         });
 
         // The settings lie in their own window, where it is, and come and go with it.
