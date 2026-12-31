@@ -756,8 +756,12 @@ pub fn fullscreen(h: isize) -> Option<isize> {
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
 /// it. It hides the bar without any help. One that left for it would come back afterwards, as if something had happened.
 pub fn lies_over(h: isize, ours: isize) -> bool {
-    let top = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+    let top = on_top(h);
     top && !stays(h) && above(h, ours) && !game_running()
+}
+/// It stays on top of the other windows.
+pub fn on_top(h: isize) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
 }
 fn above(h: isize, other: isize) -> bool {
     let next = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDNEXT).ok() };

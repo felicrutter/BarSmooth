@@ -65,6 +65,14 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// The window of an app to bring forward when its icon is clicked while another app is in front: the first one that was
+/// opened. One that stays on top of everything, such as a film in a small window of its own, is already in sight, and
+/// bringing it would change nothing; it comes only when there is no other. `windows` are front to back.
+pub fn to_bring(windows: &[isize], opened: &[isize], on_top: impl Fn(isize) -> bool) -> Option<isize> {
+    let first = |w: &isize| opened.iter().position(|o| o == w).unwrap_or(usize::MAX);
+    windows.iter().filter(|w| !on_top(**w)).min_by_key(|w| first(w)).or(windows.first()).copied()
+}
+
 /// The window of a player to bring forward: the one that names the song, as a browser does for the page in front, or else any.
 pub fn playing(song: &str, windows: &[(isize, &str)], active: isize) -> Option<isize> {
     let song = song.trim().to_lowercase();
@@ -432,6 +440,16 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_click_brings_the_first_window_that_is_not_already_on_top() {
+        let film = |w: isize| w == 9;
+        // Front to back: the film stays on top of everything.
+        assert_eq!(to_bring(&[9, 2, 1], &[1, 9, 2], film), Some(1));
+        assert_eq!(to_bring(&[9, 2], &[2, 9], film), Some(2));
+        assert_eq!(to_bring(&[9, 2], &[], film), Some(2), "windows from before are taken front to back");
+        assert_eq!(to_bring(&[9], &[9], film), Some(9), "with nothing else the film comes");
+        assert_eq!(to_bring(&[], &[], film), None);
+    }
 
     #[test]
     fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {

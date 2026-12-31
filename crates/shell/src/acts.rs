@@ -901,7 +901,7 @@ impl App {
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
+                wins::activate(smooth_core::tasks::to_bring(w, &self.st.opened, wins::on_top).unwrap_or(w[0]));
             }
         }
     }
