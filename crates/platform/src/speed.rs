@@ -37,9 +37,11 @@ const STREAMS: usize = 4;
 /// How long each of the two ways is measured, and how much of the beginning is left out: a connection starts slowly.
 const SPELL: Duration = Duration::from_secs(8);
 const RAMP: Duration = Duration::from_millis(2000);
-/// What one question moves at most. Cloudflare refuses more than 50 MB down.
-const DOWN_SIZE: u64 = 50_000_000;
+/// What one question moves at first. Cloudflare refuses more than 50 MB down, and after much testing it refuses
+/// smaller questions too: then each is halved, down to `LEAST`.
+const DOWN_SIZE: u64 = 25_000_000;
 const UP_SIZE: u64 = 25_000_000;
+const LEAST: u64 = 1_000_000;
 /// As Cloudflare: one to make the connection, then twenty.
 const PINGS: usize = 20;
 /// How often the part under way is told, and over how long the speed of that moment is counted.
@@ -148,32 +150,42 @@ fn measure(stop: &AtomicBool, way: Phase, mut now: impl FnMut(f32)) -> Result<Op
 fn stream(end: &AtomicBool, way: Phase, moved: &AtomicU64) -> Result<()> {
     let s = Session::open(end)?;
     let chunk = vec![b'0'; 256 * 1024];
+    let mut size = if way == Phase::Download { DOWN_SIZE } else { UP_SIZE };
     loop {
-        if way == Phase::Download {
-            let r = s.request("GET", &format!("/__down?bytes={DOWN_SIZE}"))?;
+        let asked = if way == Phase::Download {
+            let r = s.request("GET", &format!("/__down?bytes={size}"))?;
             s.send(&r, 0)?;
-            s.receive(&r)?;
-            s.drain(&r, |n| {
-                moved.fetch_add(n, Ordering::Relaxed);
-                Ok(())
-            })?;
+            s.receive(&r).and_then(|()| {
+                s.drain(&r, |n| {
+                    moved.fetch_add(n, Ordering::Relaxed);
+                    Ok(())
+                })
+            })
         } else {
             let r = s.request("POST", "/__up")?;
             unsafe { WinHttpAddRequestHeaders(r.0, &"Content-Type: text/plain".encode_utf16().collect::<Vec<_>>(), WINHTTP_ADDREQ_FLAG_ADD)? };
-            s.send(&r, UP_SIZE as u32)?;
+            s.send(&r, size as u32)?;
             let mut sent = 0u64;
-            while sent < UP_SIZE {
+            while sent < size {
                 s.stopped()?;
-                let n = chunk.len().min((UP_SIZE - sent) as usize);
+                let n = chunk.len().min((size - sent) as usize);
                 let mut w = 0;
                 unsafe { WinHttpWriteData(r.0, Some(chunk.as_ptr() as _), n as u32, &mut w)? };
                 sent += w as u64;
                 moved.fetch_add(w as u64, Ordering::Relaxed);
             }
-            s.receive(&r)?;
-            s.drain(&r, |_| Ok(()))?;
+            s.receive(&r).and_then(|()| s.drain(&r, |_| Ok(())))
+        };
+        match asked {
+            Err(e) if refused(&e) && size > LEAST => size = (size / 2).max(LEAST),
+            other => other?,
         }
     }
+}
+
+/// Cloudflare turned the question away for its size, or for how much was asked before: 403 or 429.
+fn refused(e: &Error) -> bool {
+    matches!(e.message().as_str(), "HTTP 403" | "HTTP 429")
 }
 
 /// The speed of the last moment, for the gauge.
