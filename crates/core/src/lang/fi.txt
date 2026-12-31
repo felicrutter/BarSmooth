@@ -235,6 +235,7 @@ In the background = Taustalla
 App in the background = Taustasovellus
 {} is listening = {} kuuntelee
 Network settings = Verkkoasetukset
+Sound settings = Ääniasetukset
 Refresh = Päivitä
 Refreshing… = Päivitetään…
 Wi-Fi is off = Wi-Fi ei ole käytössä

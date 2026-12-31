@@ -234,6 +234,7 @@ In the background = I bakgrunden
 App in the background = App i bakgrunden
 {} is listening = {} lyssnar
 Network settings = Nätverksinställningar
+Sound settings = Ljudinställningar
 Refresh = Uppdatera
 Refreshing… = Uppdaterar…
 Wi-Fi is off = Wi-Fi är av

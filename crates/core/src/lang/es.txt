@@ -237,6 +237,7 @@ In the background = En segundo plano
 App in the background = Aplicación en segundo plano
 {} is listening = {} está usando el micrófono
 Network settings = Configuración de red
+Sound settings = Configuración de sonido
 Refresh = Actualizar
 Refreshing… = Actualizando…
 Wi-Fi is off = El Wi-Fi está desactivado

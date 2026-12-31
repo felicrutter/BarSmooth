@@ -234,6 +234,7 @@ In the background = Στο παρασκήνιο
 App in the background = Εφαρμογή στο παρασκήνιο
 {} is listening = Το {} ακούει
 Network settings = Ρυθμίσεις δικτύου
+Sound settings = Ρυθμίσεις ήχου
 Refresh = Ανανέωση
 Refreshing… = Ανανέωση…
 Wi-Fi is off = Το Wi-Fi είναι ανενεργό

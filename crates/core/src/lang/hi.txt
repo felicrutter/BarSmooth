@@ -230,6 +230,7 @@ In the background = बैकग्राउंड में
 App in the background = बैकग्राउंड में ऐप
 {} is listening = {} सुन रहा है
 Network settings = नेटवर्क सेटिंग
+Sound settings = ध्वनि सेटिंग
 Refresh = रीफ़्रेश करें
 Refreshing… = रीफ़्रेश हो रहा है…
 Wi-Fi is off = Wi-Fi बंद है

@@ -233,6 +233,7 @@ In the background = バックグラウンド
 App in the background = バックグラウンドのアプリ
 {} is listening = {} がマイクを使用中
 Network settings = ネットワークの設定
+Sound settings = サウンドの設定
 Refresh = 更新
 Refreshing… = 更新中…
 Wi-Fi is off = Wi-Fi はオフです

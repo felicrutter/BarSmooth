@@ -235,6 +235,7 @@ In the background = Chạy nền
 App in the background = Ứng dụng chạy nền
 {} is listening = {} đang dùng micrô
 Network settings = Cài đặt mạng
+Sound settings = Cài đặt âm thanh
 Refresh = Làm mới
 Refreshing… = Đang làm mới…
 Wi-Fi is off = Wi-Fi đã tắt

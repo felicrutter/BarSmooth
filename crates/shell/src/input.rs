@@ -925,6 +925,10 @@ impl App {
                         }
                         let act = match (&spot.alt, slot) {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                            (Act::Among(all), _) => {
+                                let along = if self.st.cfg.bar.edge.upright() { spot.r.y + y - from.y } else { spot.r.x + x - from.x };
+                                all.iter().find(|(a, b, _)| (*a..*b).contains(&along)).map_or(Act::Open(What::Menu(Menu::Bar)), |m| m.2.clone())
+                            }
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);
@@ -1858,7 +1862,11 @@ impl App {
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
-        let act = if menu { s.alt } else { s.act };
+        let act = match if menu { s.alt } else { s.act } {
+            // Without a pointer it is not about one of the icons.
+            Act::Among(_) => Act::Open(What::Menu(Menu::Bar)),
+            a => a,
+        };
         if let Act::Letter(l) = act {
             self.close_menu();
             return self.go_to_letter(self.screens[n].m.id, l, true);

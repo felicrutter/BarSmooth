@@ -239,6 +239,7 @@ In the background = در پس‌زمینه
 App in the background = برنامه در پس‌زمینه
 {} is listening = {} از میکروفون استفاده می‌کند
 Network settings = تنظیمات شبکه
+Sound settings = تنظیمات صدا
 Refresh = تازه‌سازی
 Refreshing… = در حال تازه‌سازی…
 Wi-Fi is off = وای‌فای خاموش است

@@ -237,6 +237,7 @@ In the background = U pozadini
 App in the background = Aplikacija u pozadini
 {} is listening = {} sluša
 Network settings = Postavke mreže
+Sound settings = Postavke zvuka
 Refresh = Osvježi
 Refreshing… = Osvježavanje…
 Wi-Fi is off = Wi-Fi je isključen

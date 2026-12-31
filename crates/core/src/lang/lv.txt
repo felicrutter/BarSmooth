@@ -236,6 +236,7 @@ In the background = Fonā
 App in the background = Lietotne fonā
 {} is listening = {} klausās
 Network settings = Tīkla iestatījumi
+Sound settings = Skaņas iestatījumi
 Refresh = Atsvaidzināt
 Refreshing… = Atsvaidzina…
 Wi-Fi is off = Wi-Fi ir izslēgts

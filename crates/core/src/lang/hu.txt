@@ -231,6 +231,7 @@ In the background = A háttérben
 App in the background = Alkalmazás a háttérben
 {} is listening = {} mikrofont használ
 Network settings = Hálózati beállítások
+Sound settings = Hangbeállítások
 Refresh = Frissítés
 Refreshing… = Frissítés…
 Wi-Fi is off = A Wi-Fi ki van kapcsolva

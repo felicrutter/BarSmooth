@@ -233,6 +233,7 @@ In the background = 后台运行
 App in the background = 后台应用
 {} is listening = {}正在使用麦克风
 Network settings = 网络设置
+Sound settings = 声音设置
 Refresh = 刷新
 Refreshing… = 正在刷新…
 Wi-Fi is off = Wi-Fi 已关闭

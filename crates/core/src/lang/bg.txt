@@ -237,6 +237,7 @@ In the background = Във фонов режим
 App in the background = Приложение във фонов режим
 {} is listening = {} слуша
 Network settings = Мрежови настройки
+Sound settings = Настройки на звука
 Refresh = Обновяване
 Refreshing… = Обновяване…
 Wi-Fi is off = Wi-Fi е изключен

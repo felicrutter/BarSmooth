@@ -234,6 +234,7 @@ In the background = Arka planda
 App in the background = Arka plan uygulaması
 {} is listening = {} mikrofonu kullanıyor
 Network settings = Ağ ayarları
+Sound settings = Ses ayarları
 Refresh = Yenile
 Refreshing… = Yenileniyor…
 Wi-Fi is off = Wi-Fi kapalı

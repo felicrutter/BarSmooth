@@ -235,6 +235,7 @@ In the background = У фоні
 App in the background = Фонова програма
 {} is listening = {} використовує мікрофон
 Network settings = Налаштування мережі
+Sound settings = Налаштування звуку
 Refresh = Оновити
 Refreshing… = Оновлення…
 Wi-Fi is off = Wi-Fi вимкнено

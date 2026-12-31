@@ -235,6 +235,7 @@ In the background = Op de achtergrond
 App in the background = App op de achtergrond
 {} is listening = {} luistert mee
 Network settings = Netwerkinstellingen
+Sound settings = Geluidsinstellingen
 Refresh = Vernieuwen
 Refreshing… = Vernieuwen…
 Wi-Fi is off = Wifi staat uit

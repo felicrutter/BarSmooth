@@ -139,6 +139,9 @@ pub enum Menu {
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
+    /// What is under the network and the sound icons, as in Windows.
+    Network,
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +255,9 @@ impl Act {
 #[derive(Clone)]
 pub enum Act {
     None,
+    /// A right click that means what is under the pointer: the stretches along the island where each holds, and the
+    /// menu of the bar elsewhere.
+    Among(Vec<(f32, f32, Act)>),
     Open(What),
     Toggle(What),
     Close,

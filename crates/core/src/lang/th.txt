@@ -235,6 +235,7 @@ In the background = เบื้องหลัง
 App in the background = แอปเบื้องหลัง
 {} is listening = {} กำลังฟังอยู่
 Network settings = การตั้งค่าเครือข่าย
+Sound settings = การตั้งค่าเสียง
 Refresh = รีเฟรช
 Refreshing… = กำลังรีเฟรช…
 Wi-Fi is off = Wi-Fi ปิดอยู่

@@ -236,6 +236,7 @@ In the background = Na pozadí
 App in the background = Aplikácia na pozadí
 {} is listening = {} používa mikrofón
 Network settings = Nastavenia siete
+Sound settings = Nastavenia zvuku
 Refresh = Obnoviť
 Refreshing… = Obnovuje sa…
 Wi-Fi is off = Wi-Fi je vypnutá

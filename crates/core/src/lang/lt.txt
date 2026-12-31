@@ -236,6 +236,7 @@ In the background = Fone
 App in the background = Programa fone
 {} is listening = {} klausosi
 Network settings = Tinklo nustatymai
+Sound settings = Garso nustatymai
 Refresh = Atnaujinti
 Refreshing… = Atnaujinama…
 Wi-Fi is off = „Wi-Fi“ išjungtas

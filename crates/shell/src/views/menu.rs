@@ -313,6 +313,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (ChangesAt, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.pill.changes_at = which)));
             super::settings::changes_at().map(line).into()
         }
+        Menu::Network => {
+            let mut v = vec![i(g::NETWORK, tr("Network settings"), Act::Url("ms-settings:network".into()))];
+            if st.net.wifi.is_some() {
+                v.push(i(g::WIFI[4], tr("Wi-Fi"), Act::Url("ms-settings:network-wifi".into())));
+            }
+            v.push(i(g::SHIELD, tr("VPN"), Act::Url("ms-settings:network-vpn".into())));
+            v.extend(search::tool("Network connections").map(|(glyph, label, act)| i(glyph, label, act)));
+            if let Some(on) = st.net.airplane {
+                v.extend([None, i(if on { g::CHECK } else { g::AIRPLANE }, tr("Airplane mode"), Act::Airplane(!on))]);
+            }
+            v
+        }
+        Menu::Sound => vec![
+            i(g::SETTINGS, tr("Sound settings"), Act::Url("ms-settings:sound".into())),
+            i(g::SPEAKER, tr("Volume mixer"), Act::Url("ms-settings:apps-volume".into())),
+            None,
+            i(super::bar::volume_glyph(st), tr(if st.sound.muted { "Unmute" } else { "Mute" }), Act::Mute),
+        ],
         Menu::Desktops => {
             let desks = &st.desks;
             let mut v: Vec<_> = (0..desks.all.len()).map(|n| i(if n == desks.shown { g::CHECK } else { NONE }, &super::bar::desk_name(st, n), Act::Desktop(n))).collect();

@@ -238,6 +238,7 @@ In the background = En segon pla
 App in the background = Aplicació en segon pla
 {} is listening = {} fa servir el micròfon
 Network settings = Configuració de la xarxa
+Sound settings = Configuració del so
 Refresh = Actualitza
 Refreshing… = S'està actualitzant…
 Wi-Fi is off = La Wi-Fi està desactivada

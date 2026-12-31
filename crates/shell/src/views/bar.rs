@@ -705,11 +705,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let shown = symbols(st);
             if !shown.is_empty() {
                 let words = status(st);
+                let mut menus = vec![];
                 chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
                         }
+                        let from = f.x;
                         match (s, &st.battery) {
                             (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
                             (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
@@ -732,8 +734,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             }
                             _ => {}
                         }
+                        // Up to halfway to the next one, so that there is no gap between them to miss.
+                        let menu = match s {
+                            Symbol::Network => Menu::Network,
+                            Symbol::Sound => Menu::Sound,
+                            _ => continue,
+                        };
+                        menus.push((from - 4.0, f.x + 4.0, Act::Open(What::Menu(menu))));
                     }
                 });
+                if let Some(s) = f.ui.as_mut().and_then(|ui| ui.out.spots.last_mut()).filter(|_| !menus.is_empty()) {
+                    s.alt = Act::Among(menus);
+                }
             }
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
@@ -2310,6 +2322,34 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn the_network_and_the_sound_icon_have_menus_of_their_own() {
+        use super::*;
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.sound.volume = 0.4;
+        let (w, h) = size(&st, &gfx.shared, ctx, Island::Status);
+        let mut spots = vec![];
+        gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+            p.inner(rect(0.0, 0.0, w, h), |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, Island::Status);
+                spots = ui.out.spots.iter().map(|s| (s.label.clone(), s.r, s.alt.clone())).collect();
+            })
+        })
+        .unwrap();
+        let (_, r, alt) = spots.iter().find(|s| s.0 == "Quick settings").unwrap();
+        let Act::Among(all) = alt else { panic!("the right click of quick settings is not about its icons") };
+        let menus: Vec<_> = all.iter().map(|(_, _, a)| matches!(a, Act::Open(What::Menu(Menu::Network))) as u8 + 2 * matches!(a, Act::Open(What::Menu(Menu::Sound))) as u8).collect();
+        assert_eq!(menus, [1, 2], "first the network, then the sound");
+        assert!(all[0].1 <= all[1].0 + 0.5 && r.x <= all[0].0 && all[1].1 <= r.right() + 4.0, "{:?} {r:?}", all.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>());
+        // What is not about either of them, the clock, still has the menu of the bar.
+        assert!(spots.iter().any(|s| s.0 != "Quick settings" && matches!(s.2, Act::Open(What::Menu(Menu::Bar)))));
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

@@ -234,6 +234,7 @@ In the background = Taustal
 App in the background = Taustarakendus
 {} is listening = {} kuulab
 Network settings = Võrgusätted
+Sound settings = Helisätted
 Refresh = Värskenda
 Refreshing… = Värskendamine…
 Wi-Fi is off = Wi-Fi on väljas
