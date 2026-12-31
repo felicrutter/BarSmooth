@@ -6,9 +6,9 @@ use windows::core::*;
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_TOO_LARGE, ERROR_TIMEOUT, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
-struct Handle(*mut c_void);
+pub(crate) struct Handle(pub(crate) *mut c_void);
 impl Handle {
-    fn new(p: *mut c_void) -> Result<Handle> {
+    pub(crate) fn new(p: *mut c_void) -> Result<Handle> {
         if p.is_null() {
             Err(Error::from_thread())
         } else {

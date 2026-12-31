@@ -576,6 +576,13 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::Speed(true) if !self.st.speed.busy => {
+                self.st.speed = Speed { busy: true, ..Default::default() };
+                jobs::speed_test(&self.link, self.st.speed.stop.clone());
+                self.dirty |= topic::NET;
+            }
+            Act::Speed(true) => {}
+            Act::Speed(false) => self.st.speed.stop.store(true, std::sync::atomic::Ordering::Relaxed),
             Act::Airplane(on) => {
                 self.st.net.airplane = Some(on);
                 if on {

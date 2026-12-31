@@ -538,6 +538,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
+        "speed" | "speed-done" => {
+            use smooth_platform::speed::{Phase, Test};
+            st.speed.busy = name == "speed";
+            st.speed.test = if st.speed.busy {
+                Test { phase: Some(Phase::Download), ping: Some(9.0), now: 412.0, place: Some("IST".into()), ..Default::default() }
+            } else {
+                Test { ping: Some(9.0), down: Some(412.0), up: Some(38.0), place: Some("IST".into()), ..Default::default() }
+            };
+            What::Quick(Quick::Speed)
+        }
         "weather" | "weather-day" => {
             st.forecast = if name == "weather" { 0 } else { 2 };
             What::Weather

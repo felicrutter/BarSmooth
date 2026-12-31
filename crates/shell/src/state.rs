@@ -75,6 +75,8 @@ pub enum Quick {
     Vpn,
     Sound,
     Power,
+    /// How fast the connection is.
+    Speed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +377,8 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    /// Start the speed test, or stop it.
+    Speed(bool),
     Bluetooth(bool),
     Airplane(bool),
     Hotspot(bool),
@@ -637,6 +641,17 @@ impl TrayDrag {
     }
 }
 
+/// The speed test, while it runs and after it.
+#[derive(Default)]
+pub struct Speed {
+    pub test: os::speed::Test,
+    pub busy: bool,
+    /// What went wrong the last time.
+    pub failed: Option<String>,
+    /// Set to stop the one that runs.
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -786,6 +801,7 @@ pub struct State {
     /// The cards that were found, also those that are off or broken. `None`: there is no folder for them.
     pub plugins: Option<Vec<crate::cards::Entry>>,
     pub update: Update,
+    pub speed: Speed,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
@@ -1002,6 +1018,7 @@ impl State {
             github: vec![],
             plugins: None,
             update: Update::default(),
+            speed: Speed::default(),
             desktops: Default::default(),
             desks: Default::default(),
             wallpapers: vec![],

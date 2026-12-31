@@ -230,6 +230,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Speed => SPEED_HEIGHT,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -276,6 +277,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Speed => speed(ui, a),
     }
 }
 
@@ -657,6 +659,93 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+const SPEED_HEIGHT: f32 = PAD * 2.0 + 36.0 + 20.0 + 8.0 + 150.0 + 12.0 + 64.0 + 12.0 + 36.0 + 8.0 + 20.0;
+
+/// A speed, as short as it can be said.
+fn mbps(v: f32) -> String {
+    if v >= 100.0 {
+        format!("{v:.0}")
+    } else {
+        tenths(v as f64)
+    }
+}
+/// Where a speed lies on the gauge, which goes from 1 to 1000 Mbps in steps of ten.
+fn on_gauge(v: f32) -> f32 {
+    (v.max(1.0).log10() / 3.0).clamp(0.0, 1.0)
+}
+
+fn speed(ui: &mut Ui, mut a: Rect) {
+    use smooth_platform::speed::Phase;
+    let (s, c) = (&ui.st.speed, ui.c);
+    let t = &s.test;
+    let mut h = a.cut_top(36.0);
+    ui.icon_button(h.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.text(tr("Speed test"), h, 15.0, 600, c.text);
+    let from = match &t.place {
+        Some(p) => format!("Cloudflare · {p}"),
+        None => "Cloudflare".into(),
+    };
+    ui.text(&from, a.cut_top(20.0), 12.5, 400, c.dim);
+    a.cut_top(8.0);
+
+    // The gauge: half a circle, open below.
+    let g = a.cut_top(150.0);
+    let (cx, cy, radius) = (g.cx(), g.y + 100.0, 86.0);
+    ui.p.arc(cx, cy, radius, 10.0, 0.75, 1.25, c.track);
+    let done = !s.busy && t.down.is_some();
+    let (value, unit, at) = match t.phase {
+        Some(Phase::Latency) => (format!("{:.0}", t.now), "ms", 0.0),
+        Some(_) => (mbps(t.now), tr("Mbps"), on_gauge(t.now)),
+        None => match t.down {
+            Some(d) => (mbps(d), tr("Mbps"), on_gauge(d)),
+            None => ("—".into(), tr("Mbps"), 0.0),
+        },
+    };
+    ui.p.arc(cx, cy, radius, 10.0, 0.75, 0.75 + at * 0.5, if done { c.good } else { c.accent });
+    ui.center(&value, rect(g.x, cy - 46.0, g.w, 36.0), 30.0, 600, c.text);
+    ui.center(unit, rect(g.x, cy - 8.0, g.w, 18.0), 12.5, 400, c.dim);
+    let (said, col) = match (&s.failed, t.phase) {
+        (_, Some(Phase::Latency)) => (tr("Latency"), c.accent),
+        (_, Some(Phase::Download)) => (tr("Download"), c.accent),
+        (_, Some(Phase::Upload)) => (tr("Upload"), c.accent),
+        (Some(_), None) => (tr("The test could not finish"), c.warn),
+        (None, None) if done => (tr("Download"), c.good),
+        (None, None) => (tr("Measured with Cloudflare"), c.dim),
+    };
+    ui.center(said, rect(g.x, cy + 18.0, g.w, 20.0), 12.5, 600, col);
+    a.cut_top(12.0);
+
+    let mut row = a.cut_top(64.0);
+    let w = (row.w - 16.0) / 3.0;
+    let ping = t.ping.map(|p| format!("{p:.0} ms"));
+    let down = t.down.map(|v| format!("{} {}", mbps(v), tr("Mbps")));
+    let up = t.up.map(|v| format!("{} {}", mbps(v), tr("Mbps")));
+    for (i, (label, phase, v)) in [(tr("Latency"), Phase::Latency, ping), (tr("Download"), Phase::Download, down), (tr("Upload"), Phase::Upload, up)].into_iter().enumerate() {
+        if i > 0 {
+            row.cut_left(8.0);
+        }
+        let r = row.cut_left(w);
+        if t.phase == Some(phase) {
+            ui.chosen(r, 14.0, 0.18);
+        } else {
+            ui.plate(r, 14.0, c.card);
+        }
+        let r = r.inset(12.0, 10.0);
+        ui.text(label, rect(r.x, r.y, r.w, 18.0), 12.0, 400, c.dim);
+        ui.text(v.as_deref().unwrap_or("—"), rect(r.x, r.bottom() - 22.0, r.w, 22.0), 15.0, 600, c.text);
+    }
+    a.cut_top(12.0);
+
+    let (label, act) = match (s.busy, t.down.is_some() || s.failed.is_some()) {
+        (true, _) => (tr("Stop"), Act::Speed(false)),
+        (false, true) => (tr("Test again"), Act::Speed(true)),
+        (false, false) => (tr("Begin"), Act::Speed(true)),
+    };
+    ui.button(a.cut_top(36.0), Some(if s.busy { g::CLOSE } else { g::SPEED }), label, if s.busy { Kind::Normal } else { Kind::Primary }, act);
+    a.cut_top(8.0);
+    ui.center(tr("Runs only when started and uses some data"), a.cut_top(20.0), 11.5, 400, c.dim);
+}
+
 fn power(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     head(ui, &mut a, tr("Power"), None);
@@ -823,6 +912,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
+        Quick::Speed => {}
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
     }
@@ -954,6 +1044,34 @@ mod tests {
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
+    }
+    #[test]
+    fn the_speed_test_starts_stops_and_starts_again() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_platform::speed::{Phase, Test};
+        let (easel, ctx, mut st) = (Easel::new(), screen(1080.0), state());
+        let button = |st: &State| {
+            let (w, h) = size(st, ctx, Quick::Speed);
+            let out = easel.draw(st, ctx, (w, h), |ui| draw(ui, Quick::Speed));
+            assert!(out.spots.iter().all(|s| s.r.bottom() <= h - PAD), "all of it is in the panel");
+            let b = out.spots.iter().find(|s| matches!(s.act, Act::Speed(_))).unwrap();
+            (b.label.clone(), matches!(b.act, Act::Speed(true)))
+        };
+        assert_eq!(button(&st), (tr("Begin").to_string(), true));
+        st.speed.busy = true;
+        st.speed.test = Test { phase: Some(Phase::Download), ping: Some(9.0), now: 412.0, place: Some("IST".into()), ..Default::default() };
+        assert_eq!(button(&st), (tr("Stop").to_string(), false));
+        st.speed.busy = false;
+        st.speed.test = Test { ping: Some(9.0), down: Some(412.0), up: Some(38.0), ..Default::default() };
+        assert_eq!(button(&st), (tr("Test again").to_string(), true));
+        st.speed.test = Test::default();
+        st.speed.failed = Some("HTTP 500".into());
+        assert_eq!(button(&st), (tr("Test again").to_string(), true));
+    }
+    #[test]
+    fn speeds_are_short_and_the_gauge_counts_in_tens() {
+        assert_eq!((mbps(412.4), mbps(38.25), mbps(5.0)), ("412".into(), "38.2".into(), "5".into()));
+        assert_eq!((on_gauge(0.5), on_gauge(10.0), on_gauge(1000.0), on_gauge(5000.0)), (0.0, 1.0 / 3.0, 1.0, 1.0));
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {

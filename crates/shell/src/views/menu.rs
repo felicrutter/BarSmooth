@@ -320,6 +320,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(i(g::SHIELD, tr("VPN"), Act::Url("ms-settings:network-vpn".into())));
             v.extend(search::tool("Network connections").map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(i(g::SPEED, tr("Speed test"), Act::Open(What::Quick(Quick::Speed))));
             if let Some(on) = st.net.airplane {
                 v.extend([None, i(if on { g::CHECK } else { g::AIRPLANE }, tr("Airplane mode"), Act::Airplane(!on))]);
             }

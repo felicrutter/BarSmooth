@@ -2053,6 +2053,18 @@ impl App {
             Msg::CardNews(id) => self.card_news(id),
             Msg::CardRead(r) => self.card_read(r),
             Msg::Release(a) => self.newest(a),
+            Msg::Speed(t) => {
+                if st.speed.busy {
+                    st.speed.test = t;
+                    self.dirty |= topic::NET;
+                }
+            }
+            Msg::Tested(failed) => {
+                st.speed.busy = false;
+                st.speed.failed = failed;
+                (st.speed.test.phase, st.speed.test.now) = (None, 0.0);
+                self.dirty |= topic::NET;
+            }
             Msg::Fetched(v) => {
                 if st.update.busy() {
                     st.update.stage = Stage::Fetching(v);

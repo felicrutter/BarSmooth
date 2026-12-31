@@ -127,6 +127,10 @@ pub enum Msg {
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
+    /// How far the speed test has come.
+    Speed(os::speed::Test),
+    /// It is over; what went wrong, unless it was stopped.
+    Tested(Option<String>),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
@@ -418,6 +422,15 @@ pub fn fast_start(link: &Link, on: bool) {
     thread("logon", move || link.send(Msg::FastStart(on, crate::install::change_task(on))));
 }
 /// Ask Windows what is pinned in its Start menu.
+/// Measures the connection until it is done or `stop` is set.
+pub fn speed_test(link: &Link, stop: Arc<AtomicBool>) {
+    let link = link.clone();
+    thread("speed", move || {
+        let r = os::speed::run(&stop, |t| link.send(Msg::Speed(t.clone())));
+        link.send(Msg::Tested(r.err().filter(|e| !os::speed::stopped(e)).map(|e| e.message())));
+    });
+}
+
 pub fn start_pins(link: &Link) {
     let link = link.clone();
     thread("start-pins", move || link.send(Msg::StartPins(os::apps::start_pins())));
