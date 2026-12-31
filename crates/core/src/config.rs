@@ -995,6 +995,10 @@ pub struct PillCfg {
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
+    /// What has just changed (the volume, the brightness, a lock key, the
+    /// language, the sound output) shows in a small panel of its own beside
+    /// the pill, which keeps showing what it showed.
+    pub apart: bool,
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
@@ -1333,7 +1337,20 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], small: false, keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            apart: false,
+            music: true,
+            quiet: vec![],
+            small: false,
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {

@@ -441,6 +441,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
+            "pill.apart",
             "pill.music",
             "pill.small",
             "pill.keys",
@@ -990,6 +991,7 @@ fn pill(l: &mut List) {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
+    l.toggle(tr("Changes beside the pill"), tr("The pill keeps the music, and the volume and other changes show next to it"), cfg.pill.apart, |c| c.pill.apart ^= true);
 }
 
 fn apps(l: &mut List) {

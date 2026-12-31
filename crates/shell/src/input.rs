@@ -1366,13 +1366,13 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
-        self.st.hush();
+        self.hush();
         self.st.volume_until = Some(Instant::now() + LEVEL);
         self.st.louder = None;
         self.dirty |= topic::SOUND | topic::PILL;
     }
     pub fn brightness_shown(&mut self, percent: u8) {
-        self.st.hush();
+        self.hush();
         self.st.light = Some((percent as f32 / 100.0, Instant::now() + LEVEL));
         self.dirty |= topic::PILL;
     }

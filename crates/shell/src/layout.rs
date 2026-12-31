@@ -273,6 +273,14 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
+/// What has just changed, told beside the pill, on the side where its panels open. A bar without the pill has it where the
+/// pill would come out alone.
+pub fn beside_pill(st: &State, ctx: Ctx, pill: Option<Rect>, s: (f32, f32)) -> Rect {
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let len = edge.turn(s).0;
+    let pill = pill.unwrap_or_else(|| edge.place(screen, Seat { at: alone(st, ctx, len), len, off: st.cfg.bar.distance, deep: bar::PILL_H }));
+    above(st, ctx, pill, s, 10.0)
+}
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -912,6 +920,30 @@ mod tests {
                 // Away from the bar it is where the pointer is.
                 assert!(on_screen(ctx, at(&st, ctx, 1366.0 * part, 384.0, (200.0, 300.0))));
             }
+        }
+    }
+    #[test]
+    fn what_has_just_changed_is_told_beside_the_pill_on_every_edge() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let (screen, size) = ((ctx.w, ctx.h), (240.0, bar::PILL_H));
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            let pill = islands(&st, &sh, &mut ctx, None).into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
+            let r = beside_pill(&st, ctx, Some(pill), size);
+            // Above a bar at the bottom, below one at the top, beside an upright one: where the panels of the pill open.
+            let clear = match edge {
+                Edge::Bottom => r.bottom() <= pill.y - 9.99,
+                Edge::Top => r.y >= pill.bottom() + 9.99,
+                Edge::Left => r.x >= pill.right() + 9.99,
+                Edge::Right => r.right() <= pill.x - 9.99,
+            };
+            let (panel, island) = (edge.seat(screen, r), edge.seat(screen, pill));
+            assert!(on_screen(ctx, r) && clear && (panel.middle() - island.middle()).abs() < 0.01, "{edge:?}: {r:?} beside {pill:?}");
+            // A bar without the pill has it where the pill would come out alone, as far from the edge.
+            let len = edge.turn(size).0;
+            let none = edge.seat(screen, beside_pill(&st, ctx, None, size));
+            assert!((none.middle() - alone(&st, ctx, len) - len / 2.0).abs() < 0.01 && (none.off - panel.off).abs() < 0.01, "{edge:?}: {none:?}");
         }
     }
     #[test]

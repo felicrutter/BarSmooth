@@ -226,6 +226,13 @@ The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then l
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
+With `pill.apart` the pill goes on with the music, and what has just changed (the volume, the brightness, a lock key, the language, the sound
+output) is told in a small panel of its own (`What::Moment`, `layout::beside_pill`): on the side where the pill's panels open, or where the pill
+would be on a bar without one. Only one screen tells it, that of the bar under the pointer, else the one in use, the same that `TellOn::Used`
+picks (`App::in_use`); while the screens are locked or off, none. Over a full screen it says what the pill would, the volume and the brightness.
+It is drawn in the window that shows, never in the region that takes input, so a click goes to what lies below, and nothing is focused, activated
+or closed. It lies below an open panel, like a card. It ends at the time of the moment, through the one due time of the pill, and no timer is left.
+
 ## The settings
 
 At most one panel is open at a time, and it closes when something else is clicked. The settings are not one of them (`Shown::settings`): they

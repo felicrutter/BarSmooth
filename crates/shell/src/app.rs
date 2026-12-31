@@ -1512,7 +1512,7 @@ impl App {
         // Another window may well have another language. That is no news, only a change is.
         if self.st.cfg.status.keyboard_pill && was.id != 0 && was.id != now.id && was.window == now.window {
             let name = now.layout().map_or(String::new(), |l| l.name.clone());
-            self.st.hush();
+            self.hush();
             self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
             crate::uia::announce(self, &name);
         }
@@ -2388,10 +2388,20 @@ impl App {
     /// Show for a moment that something small has changed.
     pub fn hint(&mut self, glyph: char, what: &str, how: &'static str) {
         if self.st.cfg.pill.changes {
-            self.st.hush();
+            self.hush();
             self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800) });
             self.dirty |= topic::PILL;
         }
+    }
+    /// Of the small things that change the pill says only the last one. Told apart from it, that is on one screen: the one
+    /// whose bar is being turned at, or else the one in use. On none while nobody can see one, as on the lock screen.
+    pub fn hush(&mut self) {
+        self.st.hush();
+        let at = self.hover.as_ref().and_then(|h| self.screens.iter().find(|s| s.input == h.0)).map(|s| s.m.id);
+        let used = at.unwrap_or_else(|| self.in_use());
+        let bars: Vec<_> = self.screens.iter().map(|s| s.m.id).collect();
+        let on = [used, self.st.main].into_iter().find(|m| bars.contains(m)).or(bars.first().copied());
+        self.st.moment_on = on.filter(|_| self.visible);
     }
     /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
     fn tells_brightness(&self) -> bool {
@@ -2736,7 +2746,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && !settings && menu,
-                middle: panel == Some(true) || settings || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || settings || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id) || self.st.apart(id, full).is_some(),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2756,10 +2766,12 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+        // What has just changed may be told apart, and then it is no news for the pill.
+        let apart = st.cfg.pill.apart;
+        let shot = st.shot.is_some_and(|s| s.until > now) || !apart && st.hint.as_ref().is_some_and(|h| h.until > now);
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
-        let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let typing = !apart && st.keyboard_until.is_some_and(|t| t > now);
+        let level = !apart && [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
@@ -3359,19 +3371,21 @@ impl App {
         let on = match self.st.cfg.alerts.screen {
             TellOn::All => return None,
             TellOn::Main => self.st.main,
-            TellOn::Used => {
-                // What is in front may be the desktop, which is on all of them.
-                let front = wins::foreground();
-                let window = self.st.wins.iter().any(|w| w.hwnd == front) || self.screens.iter().any(|s| s.input == front);
-                let at = self.pointer();
-                if window {
-                    wins::monitor_of(front)
-                } else {
-                    util::monitor_at(at.0, at.1)
-                }
-            }
+            TellOn::Used => self.in_use(),
         };
         self.screens.iter().any(|s| s.m.id == on).then_some(on)
+    }
+    /// The screen somebody is using: that of the window in front, or else the one the pointer is on.
+    fn in_use(&self) -> isize {
+        // What is in front may be the desktop, which is on all of them.
+        let front = wins::foreground();
+        let window = self.st.wins.iter().any(|w| w.hwnd == front) || self.screens.iter().any(|s| s.input == front);
+        let at = self.pointer();
+        if window {
+            wins::monitor_of(front)
+        } else {
+            util::monitor_at(at.0, at.1)
+        }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {

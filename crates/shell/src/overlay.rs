@@ -112,7 +112,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
-        What::Note => p.from,
+        What::Note | What::Moment => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
@@ -296,6 +296,8 @@ pub struct Overlay {
     menu: Option<Surface>,
     note: Option<Surface>,
     tip: Option<Surface>,
+    /// What has just changed, apart from the pill. Like the tooltip it takes no clicks: they go to what lies below.
+    moment: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -391,6 +393,7 @@ impl Overlay {
             menu: None,
             note: None,
             tip: None,
+            moment: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -483,7 +486,11 @@ impl Overlay {
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.moment, &mut self.cargo].into_iter().flatten())
         {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
@@ -891,6 +898,11 @@ impl Overlay {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        // Beside the pill, as it is now, or where it would be.
+        let moment = st.apart(self.m.id, self.kept_off).map(|_| {
+            let pill = places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1);
+            Panel { what: What::Moment, monitor: self.m.id, from: layout::beside_pill(st, self.ctx, pill, views::size(st, &sh, self.ctx, &What::Moment)) }
+        });
 
         // What floats: at most one popover, one sheet, the settings, one menu, one tooltip.
         let floating =
@@ -923,6 +935,7 @@ impl Overlay {
             (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
             (&mut self.note, card, (0.5, 0.5)),
             (&mut self.tip, tip, grow),
+            (&mut self.moment, moment, grow),
         ];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -960,8 +973,8 @@ impl Overlay {
                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                         let all = self.panels.Children()?;
                         match p.what {
-                            // A notification must not cover what somebody has opened.
-                            What::Note => all.InsertAtBottom(&s.glass.root)?,
+                            // A notification must not cover what somebody has opened, nor must what has just changed.
+                            What::Note | What::Moment => all.InsertAtBottom(&s.glass.root)?,
                             // Whatever opens on the bar goes above them.
                             What::Settings(_) => self.bars.Children()?.InsertAtTop(&s.glass.root)?,
                             _ => all.InsertAtTop(&s.glass.root)?,
@@ -1175,7 +1188,7 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.moment, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
         }
         for p in &self.pieces {
@@ -1305,7 +1318,7 @@ impl Overlay {
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.moment, &mut self.cargo].into_iter().flatten() {
             s.swapped = false;
         }
         out
@@ -1657,7 +1670,7 @@ impl Overlay {
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
     fn fit(&mut self, now: Instant) -> Option<Instant> {
-        let open = [&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
+        let open = [&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.moment, &self.cargo].into_iter().any(|s| s.is_some())
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
@@ -1690,7 +1703,11 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.moment, &mut self.cargo].into_iter().flatten())
         {
             soon(s.tick(now));
         }

@@ -620,6 +620,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.only = one.map(|_| st.displays[1].key.clone());
                 What::Settings(page(one.unwrap_or(p))?)
             }
+            // What has just changed, told apart while the pill goes on with the music: `bar out.png open=moment-volume`.
+            Some(("moment", mode)) => {
+                let soon = Instant::now() + Duration::from_secs(60);
+                (st.cfg.pill.apart, st.moment_on, st.code) = (true, Some(1), None);
+                match mode {
+                    "volume" => st.volume_until = Some(soon),
+                    "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
+                    "keyboard" => st.keyboard_until = Some(soon),
+                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
+                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
+                    "light" => st.light = Some((0.7, soon)),
+                    _ => return None,
+                }
+                What::Moment
+            }
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {
@@ -958,6 +973,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
+    if *w == What::Moment {
+        let pill = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Pill).map(|i| i.1);
+        return layout::beside_pill(st, ctx, pill, views::size(st, sh, ctx, w));
+    }
     let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {

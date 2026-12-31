@@ -2,6 +2,16 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.10
+
+Yeni:
+
+- *Ayarlar › Adalar › Kapsül* bölümünde, Küçük değişiklikler'in altında yeni bir anahtar: **Değişiklikler kapsülün yanında**.
+  Açıkken ses düzeyi, parlaklık, Caps Lock / Num Lock, klavye dili veya ses çıkışı değişince kapsül müziği (ya da o an ne
+  gösteriyorsa onu) göstermeye devam eder ve genişliği değişmez; değişiklik kapsülün hemen yanındaki küçük ayrı bir panelde kısa
+  süre görünür, sonra kendiliğinden kaybolur. Panel yalnızca kullanılan ekranda çıkar, tıklamaları altındakine bırakır ve açık
+  panelleri kapatmaz. Varsayılan olarak kapalıdır.
+
 ## v0.7.1-bar.9
 
 Düzeltilen:

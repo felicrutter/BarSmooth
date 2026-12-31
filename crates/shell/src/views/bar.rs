@@ -1545,40 +1545,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
-        Pill::Volume => {
-            f.gap(16.0);
-            let v = match &st.louder {
-                Some((id, v)) => {
-                    f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
-                    *v
-                }
-                None => {
-                    f.icon(volume_glyph(st), 16.0, c.text);
-                    if st.sound.muted {
-                        0.0
-                    } else {
-                        st.sound.volume
-                    }
-                }
-            };
-            f.gap(12.0);
-            level(f, v, wide);
-        }
-        Pill::Light => {
-            let Some((v, _)) = st.light else { return };
-            f.gap(16.0);
-            f.icon(g::SUN, 16.0, c.text);
-            f.gap(12.0);
-            level(f, v, wide);
-        }
-        Pill::Keyboard => {
-            let Some(l) = st.keyboard.layout() else { return };
-            hint(f, g::KEYBOARD, &l.name, "", wide, kept);
-        }
-        Pill::Hint => {
-            let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
-            hint(f, *glyph, what, how, wide, kept);
-        }
+        Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint => moment(f, st, what, wide, kept),
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
             f.gap(16.0);
@@ -1712,6 +1679,71 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
         Pill::Code => sign(f, g::KEY),
+    }
+}
+/// What has just changed, as `wide` as what it stands in for, as far as `kept` allows.
+fn moment(f: &mut Flow, st: &State, what: Pill, wide: f32, kept: f32) {
+    let c = f.c;
+    match what {
+        Pill::Volume => {
+            f.gap(16.0);
+            let v = match &st.louder {
+                Some((id, v)) => {
+                    f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
+                    *v
+                }
+                None => {
+                    f.icon(volume_glyph(st), 16.0, c.text);
+                    if st.sound.muted {
+                        0.0
+                    } else {
+                        st.sound.volume
+                    }
+                }
+            };
+            f.gap(12.0);
+            level(f, v, wide);
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return };
+            f.gap(16.0);
+            f.icon(g::SUN, 16.0, c.text);
+            f.gap(12.0);
+            level(f, v, wide);
+        }
+        Pill::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return };
+            hint(f, g::KEYBOARD, &l.name, "", wide, kept);
+        }
+        Pill::Hint => {
+            let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
+            hint(f, *glyph, what, how, wide, kept);
+        }
+        _ => {}
+    }
+}
+/// The panel beside the pill that tells what has just changed, when the pill goes on with what it says. It says it as the
+/// pill would, in a piece of glass as deep.
+pub fn moment_size(st: &State, sh: &Shared) -> (f32, f32) {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    if let Some(what) = st.moment() {
+        moment(&mut f, st, what, 0.0, f32::INFINITY);
+    }
+    f.size()
+}
+pub fn moment_panel(ui: &mut Ui) {
+    let (st, sh) = (ui.st, ui.p.shared());
+    let Some(what) = st.moment() else { return };
+    moment(&mut Flow { ui: Some(ui), sh, c: st.pal, x: 0.0, h: PILL_H, down: false }, st, what, 0.0, f32::INFINITY);
+}
+/// What it is called, for those who cannot see it.
+pub fn moment_name(st: &State) -> String {
+    match st.moment() {
+        Some(Pill::Volume) => pair(tr("Volume"), percent(st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1))),
+        Some(Pill::Light) => pair(tr("Brightness"), percent(st.light.map_or(0.0, |l| l.0))),
+        Some(Pill::Keyboard) => st.keyboard.layout().map_or(String::new(), |l| l.name.clone()),
+        Some(Pill::Hint) => st.hint.as_ref().map_or(String::new(), |h| format!("{} {}", h.what, h.how).trim().into()),
+        _ => String::new(),
     }
 }
 /// The clock of an upright bar: a line for the hours, the minutes and whatever else belongs to the time, and one for the date.

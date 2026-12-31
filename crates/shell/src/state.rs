@@ -58,6 +58,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// What has just changed, in a small panel of its own beside the pill, which goes on with what it says.
+    Moment,
     /// All of a notification that the pill had to shorten.
     Message,
     Settings(Page),
@@ -822,6 +824,9 @@ pub struct State {
     pub size: Option<f32>,
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
+    /// The screen that tells beside its pill what has just changed, when that is told apart. None: no screen, as there
+    /// was none to see it on.
+    pub moment_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
     pub fast_start: bool,
@@ -1010,6 +1015,7 @@ impl State {
             only: None,
             size: None,
             told_on: None,
+            moment_on: None,
             claude_ready: false,
             autostart: false,
             fast_start: false,
@@ -1364,18 +1370,28 @@ impl State {
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
+        self.moment().filter(|_| !self.cfg.pill.apart).unwrap_or_else(|| self.pill_below(monitor))
+    }
+    /// What has just changed and is told for a moment: the volume, the brightness, the language, or something small.
+    pub fn moment(&self) -> Option<Pill> {
         let now = Instant::now();
         if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
+            Some(Pill::Volume)
         } else if self.light.is_some_and(|l| l.1 > now) {
-            Pill::Light
+            Some(Pill::Light)
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
-            Pill::Keyboard
+            Some(Pill::Keyboard)
         } else if self.hint.as_ref().is_some_and(|h| h.until > now) {
-            Pill::Hint
+            Some(Pill::Hint)
         } else {
-            self.pill_below(monitor)
+            None
         }
+    }
+    /// What the panel beside the pill of that screen tells, when what has just changed is told apart. `full`: something is
+    /// full screen there, and over that, as in the pill, only the volume and the brightness are told.
+    pub fn apart(&self, monitor: isize, full: bool) -> Option<Pill> {
+        let what = self.moment().filter(|_| self.cfg.pill.apart && self.moment_on == Some(monitor))?;
+        (!full || matches!(what, Pill::Volume | Pill::Light)).then_some(what)
     }
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
@@ -1732,6 +1748,37 @@ pub mod tests {
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+    }
+    #[test]
+    fn the_music_stays_in_the_pill_while_the_volume_is_told_apart() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.track = Some(track("player", true));
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        st.moment_on = Some(1);
+        assert_eq!((st.pill(1), st.apart(1, false)), (Pill::Volume, None), "as it always was");
+        st.cfg.pill.apart = true;
+        assert_eq!((st.pill(1), st.apart(1, false)), (Pill::Media, Some(Pill::Volume)));
+        // On the screen in use only, and over a video as well, as in the pill.
+        assert_eq!([st.pill(2), st.pill(1)], [Pill::Media, Pill::Media]);
+        assert_eq!([st.apart(2, false), st.apart(1, true)], [None, Some(Pill::Volume)]);
+        st.moment_on = None;
+        assert_eq!(st.apart(1, false), None, "nobody could see it");
+    }
+    #[test]
+    fn a_change_told_apart_lasts_its_moment_and_gives_way_to_the_next() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        (st.cfg.pill.apart, st.moment_on) = (true, Some(2));
+        let soon = Instant::now() + Duration::from_secs(60);
+        st.light = Some((0.4, soon));
+        assert_eq!([st.apart(1, false), st.apart(2, false)], [None, Some(Pill::Light)]);
+        st.hush();
+        st.hint = Some(Hint { glyph: 'x', what: "Caps Lock".into(), how: "On", until: soon });
+        assert_eq!((st.apart(2, false), st.light), (Some(Pill::Hint), None));
+        // Something small is not worth telling over a video, in the pill or beside it.
+        assert_eq!((st.apart(2, true), st.pill(2)), (None, Pill::Idle));
+        // Once its time is up there is nothing left, and nothing that waits for it.
+        st.hint.as_mut().unwrap().until = Instant::now();
+        assert_eq!((st.moment(), st.apart(2, false)), (None, None));
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());
