@@ -53,5 +53,11 @@ pub mod wheel;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 
-/// The one place the product name lives.
+/// The internal name, kept from Smooth, which BarSmooth is a fork of. Everything that already exists on a user's
+/// computer or that one copy uses to find another hangs on it: the data folder `%LOCALAPPDATA%\Smooth`, the `Run`
+/// and Task Manager entries, the *Installed apps* key, the `--version` line that older copies check after an update
+/// (`Smooth X.Y.Z-bar.N`) and the window that a second copy talks to. Changing it would lose the user's settings,
+/// their start with Windows and their updates, so it stays. What a person sees is [`NAME`].
 pub const APP: &str = "Smooth";
+/// The name a person sees: titles, Installed apps, the Start menu, notifications, texts.
+pub const NAME: &str = "BarSmooth";
