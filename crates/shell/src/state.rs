@@ -77,6 +77,8 @@ pub enum Quick {
     Power,
     /// How fast the connection is.
     Speed,
+    /// The brightness of each screen.
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,6 +402,8 @@ pub enum Act {
     Forget(String),
     Output(String),
     Mixer,
+    /// One brightness for all screens, or one for each.
+    Together,
     Mute,
     MuteApp(String, bool),
     /// Mute all microphones, or none.

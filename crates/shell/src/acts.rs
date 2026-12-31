@@ -666,6 +666,7 @@ impl App {
                 self.st.mixer ^= true;
                 self.dirty |= topic::SOUND;
             }
+            Act::Together => self.set(|c| c.quick.all_screens ^= true),
             Act::Mute => {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);

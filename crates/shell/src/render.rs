@@ -548,6 +548,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             };
             What::Quick(Quick::Speed)
         }
+        // Two screens; `brightness-main` is the quick panel that leads there.
+        "brightness" | "brightness-main" => {
+            let m = st.screens.first().map_or(0, |s| s.monitor);
+            st.screens = vec![os::power::Screen { monitor: m, level: 0.4 }, os::power::Screen { monitor: m + 1, level: 0.75 }];
+            What::Quick(if name == "brightness" { Quick::Light } else { Quick::Main })
+        }
         "weather" | "weather-day" => {
             st.forecast = if name == "weather" { 0 } else { 2 };
             What::Weather

@@ -231,6 +231,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Speed => SPEED_HEIGHT,
+        Quick::Light => PAD * 2.0 + 48.0 + 48.0 + st.screens.len() as f32 * LIGHT_ROW,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -278,6 +279,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Power => power(ui, a),
         Quick::Speed => speed(ui, a),
+        Quick::Light => light(ui, a),
     }
 }
 
@@ -471,8 +473,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
         area.cut_top(8.0);
     }
     if let Some(s) = brightness(st, ui.ctx) {
-        let r = a.cut_top(38.0);
-        ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        let mut r = a.cut_top(38.0);
+        if st.screens.len() > 1 {
+            let label = tr("Brightness");
+            let b = ui.icon_button(r.cut_right(38.0), g::SCREEN, label, Act::Open(What::Quick(Quick::Light)));
+            b.tip = Some(label.into());
+            r.cut_right(6.0);
+        }
+        ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor)).alt = Act::Open(What::Quick(Quick::Light));
         level(ui, r, s.level, &percent(s.level));
         a.cut_top(10.0);
     }
@@ -656,6 +664,28 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
         ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+    }
+}
+
+const LIGHT_ROW: f32 = 22.0 + 38.0 + 14.0;
+/// A slider for each screen, named as in the settings, and whether they go together.
+fn light(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    head(ui, &mut a, tr("Brightness"), None);
+    let together = st.cfg.quick.all_screens;
+    let mut row = a.cut_top(36.0);
+    let label = tr("Change all screens together");
+    ui.toggle(row.cut_right(46.0), 0.0, 12.0, together, label, Act::Together);
+    ui.text(label, row.inset(4.0, 0.0), 13.0, 600, c.text);
+    a.cut_top(12.0);
+    for (n, s) in st.screens.iter().enumerate() {
+        let name = st.displays.iter().find(|d| d.monitor == s.monitor).map_or_else(|| tr("Screen {}").replace("{}", &(n + 1).to_string()), |d| d.name.clone());
+        let name = if s.monitor == ui.ctx.monitor { pair(&name, tr("This screen")) } else { name };
+        ui.text(&name, a.cut_top(22.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        let r = a.cut_top(38.0);
+        ui.slider(r, s.level, Some(g::SUN), &name, Slide::Brightness(s.monitor));
+        level(ui, r, s.level, &percent(s.level));
+        a.cut_top(14.0);
     }
 }
 
@@ -912,7 +942,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
-        Quick::Speed => {}
+        Quick::Speed | Quick::Light => {}
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
     }
@@ -1067,6 +1097,33 @@ mod tests {
         st.speed.test = Test::default();
         st.speed.failed = Some("HTTP 500".into());
         assert_eq!(button(&st), (tr("Test again").to_string(), true));
+    }
+    #[test]
+    fn each_screen_has_a_slider_and_they_can_go_together() {
+        use crate::state::Display;
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_platform::power::Screen;
+        let (easel, ctx, mut st) = (Easel::new(), screen(1080.0), state());
+        let other = ctx.monitor + 1;
+        st.screens = vec![Screen { monitor: ctx.monitor, level: 0.2 }, Screen { monitor: other, level: 0.6 }];
+        st.displays = vec![Display { monitor: other, key: "B".into(), name: "Desk".into() }];
+        let spots = |st: &State, q: Quick| {
+            let (w, h) = size(st, ctx, q);
+            let out = easel.draw(st, ctx, (w, h), |ui| draw(ui, q));
+            assert!(out.spots.iter().all(|s| s.r.bottom() <= h - PAD + 0.5), "all of it is in the panel");
+            out.spots
+        };
+        let main = spots(&st, Quick::Main);
+        assert!(main.iter().any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Light)))), "the way to each screen");
+        let light = spots(&st, Quick::Light);
+        let sliders: Vec<_> = light.iter().filter_map(|s| if let Act::Slide(Slide::Brightness(m)) = s.act { Some((m, s.label.clone())) } else { None }).collect();
+        assert_eq!(sliders, [(ctx.monitor, pair(tr("Screen {}").replace("{}", "1"), tr("This screen"))), (other, "Desk".to_string())]);
+        assert!(light.iter().any(|s| matches!(s.act, Act::Together) && s.role == Role::Toggle(false)));
+        st.cfg.quick.all_screens = true;
+        assert!(spots(&st, Quick::Light).iter().any(|s| matches!(s.act, Act::Together) && s.role == Role::Toggle(true)));
+        // One screen has nothing to choose between.
+        st.screens.pop();
+        assert!(!spots(&st, Quick::Main).iter().any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Light)))));
     }
     #[test]
     fn speeds_are_short_and_the_gauge_counts_in_tens() {
