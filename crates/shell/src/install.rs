@@ -4,14 +4,14 @@ use crate::win::{call, Call};
 use smooth_core::i18n::{pair, tr};
 use smooth_core::logon;
 use smooth_core::store::write_atomic;
-use smooth_core::APP;
+use smooth_core::{APP, NAME};
 use smooth_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use windows::core::{w, Error, HSTRING};
+use windows::core::{Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -23,6 +23,7 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// Named after [`APP`], as the key of an existing install has to be found again. What it shows is `DisplayName`.
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
 
 fn exe() -> PathBuf {
@@ -139,8 +140,31 @@ fn folder(var: &str, rest: &str) -> PathBuf {
 fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\Smooth")
 }
+fn start_menu(name: &str) -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs").join(format!("{name}.lnk"))
+}
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
+    start_menu(NAME)
+}
+/// What the shortcut was called before the program showed itself as BarSmooth.
+fn old_shortcut() -> PathBuf {
+    start_menu(APP)
+}
+/// Whether a shortcut that runs `target` runs the installed copy at `ours`. Windows does not tell case apart, and
+/// either slash may be in it.
+fn runs(target: Option<&str>, ours: &Path) -> bool {
+    let plain = |p: &str| p.trim().trim_matches('"').replace('/', "\\").to_lowercase();
+    target.is_some_and(|t| !t.trim().is_empty() && plain(t) == plain(&ours.to_string_lossy()))
+}
+/// Put the shortcut in Start under the shown name. The one of the old name goes, but only when it starts this
+/// installed copy: one with that name that starts something else belongs to somebody else.
+fn write_shortcut(installed: &Path) -> Done {
+    apps::write_link(&shortcut(), &installed.to_string_lossy(), "", tr("A shell for Windows 11"))?;
+    let old = old_shortcut();
+    if old != shortcut() && runs(apps::link_target(&old.to_string_lossy()).as_deref(), installed) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -152,7 +176,7 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth is still running")))
+    Err(wrong(tr("BarSmooth is still running")))
 }
 
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
@@ -174,10 +198,10 @@ pub fn install() -> Done {
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
-    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    write_shortcut(&to)?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
-        ("DisplayName", APP),
+        ("DisplayName", NAME),
         ("DisplayVersion", &smooth_core::release::Version::own().to_string()),
         ("Publisher", env!("CARGO_PKG_AUTHORS")),
         ("DisplayIcon", &path),
@@ -202,21 +226,25 @@ pub fn install() -> Done {
     Ok(())
 }
 
-/// After an update: *Installed apps* in Windows should show the version that is there now.
+/// After an update, which only swaps the file: *Installed apps* in Windows should show the version that is there now,
+/// and the name and the shortcut in Start should be what a new install has.
 pub fn refresh() {
     let to = home().join("smooth.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
+    let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayName", NAME);
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", &smooth_core::release::Version::own().to_string());
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    // Shortcuts are written by a COM object, which is not for the thread of the interface.
+    util::thread("shortcut", move || drop(write_shortcut(&to)));
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
-    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(NAME), kind | MB_SETFOREGROUND) };
+    if ask(tr("Remove BarSmooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let to = home().join("smooth.exe");
@@ -233,6 +261,10 @@ pub fn uninstall() -> Done {
     let _ = change_task(false);
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
+    // The one of the old name, if it is still there, and only if it is ours.
+    if runs(apps::link_target(&old_shortcut().to_string_lossy()).as_deref(), &to) {
+        let _ = std::fs::remove_file(old_shortcut());
+    }
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
@@ -242,7 +274,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("BarSmooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -260,7 +292,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), &HSTRING::from(NAME), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -407,9 +439,26 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{copy, runs, starts};
     use std::path::Path;
 
+    #[test]
+    fn the_old_shortcut_goes_only_when_it_is_ours() {
+        let ours = Path::new(r"C:\Users\a\AppData\Local\Programs\Smooth\smooth.exe");
+        for same in [
+            r"C:\Users\a\AppData\Local\Programs\Smooth\smooth.exe",
+            r"c:\users\A\appdata\local\programs\smooth\SMOOTH.EXE",
+            "C:/Users/a/AppData/Local/Programs/Smooth/smooth.exe",
+            r#""C:\Users\a\AppData\Local\Programs\Smooth\smooth.exe""#,
+        ] {
+            assert!(runs(Some(same), ours), "{same}");
+        }
+        for other in
+            [None, Some(""), Some("  "), Some(r"C:\Users\a\Downloads\smooth.exe"), Some(r"C:\Program Files\Smooth\smooth.exe"), Some(r"C:\Users\a\AppData\Local\Programs\Smooth\smooth.exe.old")]
+        {
+            assert!(!runs(other, ours), "{other:?}");
+        }
+    }
     #[test]
     fn notices_that_the_copy_to_start_is_gone() {
         let here = std::env::current_exe().unwrap().display().to_string();

@@ -145,7 +145,7 @@ pub fn fault(f: &Fault) -> String {
     match f {
         Fault::Unreadable => tr("plugin.toml cannot be read").into(),
         Fault::Line(n) => tr("Mistake in line {} of plugin.toml").replace("{}", &n.to_string()),
-        Fault::Newer => tr("Made for a newer version of Smooth").into(),
+        Fault::Newer => tr("Made for a newer version of BarSmooth").into(),
         Fault::Address => tr("Only plain https:// addresses are allowed").into(),
         Fault::Path => tr("Only files on this computer with their full path are allowed").into(),
         Fault::Key(k) => tr("Missing or wrong in plugin.toml: {}").replace("{}", k),
@@ -159,7 +159,7 @@ fn terms(st: &State, id: Id, hash: &str) -> Option<Vec<(String, bool)>> {
         Source::Web(a) => vec![
             (tr("Asks this address, at most once in {}:").replace("{}", &span(card.every as i64 * 60)), false),
             (together(a.host().into()), true),
-            (tr("Its owner sees your IP address and when Smooth is running.").into(), false),
+            (tr("Its owner sees your IP address and when BarSmooth is running.").into(), false),
         ],
         Source::File(p) => vec![(tr("Reads this file whenever it changes:").into(), false), (together(p.clone()), true)],
     };

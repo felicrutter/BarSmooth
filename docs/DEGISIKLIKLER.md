@@ -9,6 +9,17 @@ Yeni:
 - Sürümler artık bir kurulum programıyla da gelir: `BarSmooth-Setup-<sürüm>.exe`. BarSmooth'u yönetici izni istemeden kurar ve
   başlatır; kurulu olanın üstünde onu günceller. `smooth.exe` de eskisi gibi yayımlanır; program kendini onunla günceller.
 
+Değişen:
+
+- Program artık her yerde kendi adıyla, **BarSmooth** olarak görünür: karşılama ekranı, ayarların başlığı ve *Hakkında* bölümü,
+  güncelleme paneli, bildirimler, arama sonuçları, Başlat düğmesi seçimi, ileti kutuları, Görev Yöneticisi ve bütün dillerdeki metinler
+  ("BarSmooth'u yükle", "BarSmooth hâlâ çalışıyor" gibi). *Yüklü uygulamalar*'daki girişin adı da BarSmooth olur, Başlat menüsündeki
+  kısayol `BarSmooth.lnk` adını alır. Güncellemeyle gelenlerde de öyle: güncellemeden sonra giriş yeni adı alır, yeni kısayol yazılır,
+  eski `Smooth.lnk` yalnızca bu yüklü kopyayı açıyorsa silinir. Kaldırma iki kısayolu da siler.
+- İçeride ad Smooth kalır, ayarlar, güncellemeler ve Windows ile başlama kaybolmasın diye: `%LOCALAPPDATA%\Smooth` veri klasörü,
+  `Programs\Smooth\smooth.exe`, kayıt defterindeki `Run` ve *Yüklü uygulamalar* anahtarları, oturum açma görevi, pencere sınıfları,
+  `--version` çıktısı (`Smooth X.Y.Z-bar.N`, eski kopyaların güncelleyicisi buna bakar) ve dosya adları.
+
 Düzeltildi:
 
 - **Değişiklikler nerede görünsün** › **Kapsülün solunda** / **sağında**: kapsülün iki yanında başka adalar olunca hep kapsülün
