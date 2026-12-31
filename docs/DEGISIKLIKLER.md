@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.17
+
+Değişti:
+
+- Dock'ta bir uygulamanın pencere önizlemeleri artık açıldıkları sırayla dizilir: ilk açılan pencere hep solda durur,
+  sonradan açılanlar sağa eklenir. Hangi pencerenin kullanıldığı sırayı değiştirmez.
+
 ## v0.7.1-bar.16
 
 Düzeltildi:

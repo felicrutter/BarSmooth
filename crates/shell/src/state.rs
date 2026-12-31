@@ -1363,6 +1363,13 @@ impl State {
             own
         }
     }
+    /// Its windows there as they were opened, the first one first, so that the pictures of them keep their places whichever
+    /// is in use.
+    pub fn windows_as_opened(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        let mut v = self.windows_on(id, monitor);
+        v.sort_by_key(|w| self.opened.iter().position(|o| *o == w.hwnd).unwrap_or(usize::MAX));
+        v
+    }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -1719,6 +1726,9 @@ pub mod tests {
         st.opened = vec![11, 10];
         assert_eq!(shown(&st, 1), "pin0 a1 a1 b1 c1");
         assert_eq!(st.tasks_on(1).iter().filter_map(|t| st.one(t)).map(|w| w.hwnd).collect::<Vec<_>>(), [11, 10, 12, 13]);
+        // The pictures of the windows go as they were opened, whichever is in front.
+        let opened = |st: &State| st.windows_as_opened("a", 1).iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!((windows(&st, "a", 1), opened(&st)), (vec![10, 11], vec![11, 10]));
     }
     #[test]
     fn screens_are_told_apart() {
