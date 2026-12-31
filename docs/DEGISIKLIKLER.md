@@ -2,6 +2,19 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.19
+
+Eklendi:
+
+- Ağ simgesine sağ tıklayınca açılan menüde "Hız testi" var. Çubuğun üstünde küçük, ayrı bir pencere açar; dock yerinde
+  kalır. Başlat'a basınca gecikmeyi, indirme ve yükleme hızını Cloudflare'in hız testiyle ölçer. Yalnızca başlatılınca
+  çalışır ve her an durdurulabilir.
+
+Düzeltildi:
+
+- Dock'ta bir uygulamaya tıklarken Windows'un o an önde tuttuğu pencereye bakılır. Önceden önde olan pencere geç
+  öğrenildiğinde ilk tıklama uygulamanın penceresini küçültebiliyor, ancak ikinci tıklama getiriyordu.
+
 ## v0.7.1-bar.18
 
 Eklendi:
