@@ -2,6 +2,16 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.22
+
+Düzeltildi:
+
+- Kapsüldeki bildirim artık kendi metnine göre büyüyüp küçülmez: altındakinin (örneğin müziğin) genişliğinde kalır, boş
+  kapsülde ise hep aynı genişlikte açılır. Dock ve diğer adalar yerinden kaymaz. Bildirime tıklayınca tamamı açılır.
+- Hız testi Cloudflare'in kendi testi gibi ölçer: indirme ve yükleme küçükten büyüğe sırayla ilerler, sonuç hızlı
+  ölçümlerin %90'lık diliminden çıkar, yükleme süresi ve gecikme sunucunun bildirdiği süreyle düzeltilir. Önceki
+  sürüm hızı düşük gösteriyordu.
+
 ## v0.7.1-bar.21
 
 Eklendi:
