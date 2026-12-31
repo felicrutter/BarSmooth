@@ -2,6 +2,17 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.13
+
+Düzeltildi:
+
+- **Değişiklikler nerede görünsün** › **Kapsülün solunda** / **sağında**: kapsülün o yanında barın çizgisinde yer yoksa (yanında
+  başka bir ada varsa ya da ekran orada bitiyorsa) panel artık barın üstüne kalkmaz, öbür tarafa da geçmez. Değişiklik kapsülün
+  içinde, seçilen uçta görünür.
+- **Kapsülün içinde, solda** / **sağda**: kapsül büyüyecek yer bulamayınca artık müziğin yerine sesi göstermez. Şarkı adı kısalır,
+  ses kapsülün içinde seçilen uçta görünür; kapsül de, öbür adalar da yerinden kımıldamaz. Şarkı adı yeterince kısalamıyorsa kapsül
+  sesi eskisi gibi kendi genişliğinde gösterir.
+
 ## v0.7.1-bar.12
 
 Yeni:

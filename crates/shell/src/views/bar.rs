@@ -1301,21 +1301,36 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0, 0.0);
+        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0, 0.0, 0.0);
         below.x.ceil()
     } else {
         0.0
     };
-    let Some(what) = st.inside(ctx.monitor) else { return says(f, st, ctx, now, wide, 0.0) };
+    let Some(what) = st.inside(ctx.monitor) else { return says(f, st, ctx, now, wide, 0.0, 0.0) };
     // The part for what has just changed is at the end that was chosen, whichever way the page is laid out.
-    let left = st.changes_at() == ChangesAt::InsideLeft;
+    let left = st.inside_left(ctx.monitor) == Some(true);
     let first = left != st.rtl;
     let part = inside_width(st, f.sh, ctx);
+    // Without room to grow, the pill stays as long as it is: the song's title gives way to the part. Where it cannot give
+    // enough, the pill says what has changed in place of what it shows, as long as that.
+    let mut give = 0.0;
+    if st.cramped.get() == Some(ctx.monitor) {
+        let long = |give: f32| {
+            let mut dry = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+            says(&mut dry, st, ctx, now.clone(), 0.0, 0.0, give);
+            dry.x.ceil()
+        };
+        let whole = long(0.0);
+        if long(part) + part > whole + 0.5 {
+            return says(f, st, ctx, what, whole, 0.0, 0.0);
+        }
+        give = part;
+    }
     if first {
         inside(f, st, what, true);
-        says(f, st, ctx, now, wide, 0.0);
+        says(f, st, ctx, now, wide, 0.0, give);
     } else {
-        says(f, st, ctx, now, wide, part);
+        says(f, st, ctx, now, wide, part, give);
         inside(f, st, what, false);
     }
     if let Some(ui) = &mut f.ui {
@@ -1432,8 +1447,9 @@ fn speaker(v: f32) -> char {
     }
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
-/// `after`: what the pill has beside it at its far end, which is no part of what it says.
-fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32) {
+/// `after`: what the pill has beside it at its far end, which is no part of what it says. `give`: how much shorter the
+/// song's title is, for what has just changed beside it in a pill without room to grow.
+fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, give: f32) {
     let c = f.c;
     let start = f.x;
     let kept = pill_kept(st, ctx).unwrap_or(f32::INFINITY);
@@ -1529,10 +1545,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32) {
             }
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = fit(w.clamp(60.0, 210.0), 104.0);
+            let shorter = |w: f32| if give > 0.0 { (w - give).max(60.0).min(w) } else { w };
+            let shown = shorter(fit(w.clamp(60.0, 210.0), 104.0));
             let Some(keys) = keys else {
                 if singing(st) {
-                    f.add(fit(LYRIC.min(ctx.w * 0.16), 104.0), |ui, r| sung(ui, st, t, r));
+                    f.add(shorter(fit(LYRIC.min(ctx.w * 0.16), 104.0)), |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }

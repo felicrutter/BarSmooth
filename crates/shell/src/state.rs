@@ -748,6 +748,9 @@ pub struct State {
     pub no_place: Cell<Option<isize>>,
     /// The screen whose pill at an end of the bar has no room to grow by what has just changed, see `layout::islands`.
     pub cramped: Cell<Option<isize>>,
+    /// The screen where what has just changed would go next to the pill, and the bar's line has no room for it there: it is
+    /// told inside the pill instead, at that end. See `layout::islands`.
+    pub inward: Cell<Option<isize>>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
@@ -970,6 +973,7 @@ impl State {
             told_until: None,
             no_place: Cell::new(None),
             cramped: Cell::new(None),
+            inward: Cell::new(None),
             lyrics: None,
             light: None,
             hint: None,
@@ -1387,10 +1391,9 @@ impl State {
     pub fn pill(&self, monitor: isize) -> Pill {
         let own = match self.changes_at() {
             ChangesAt::Pill => true,
-            // A pill that is not there at all comes out to say it, as it always did, and so does one without room to grow.
-            ChangesAt::InsideLeft | ChangesAt::InsideRight => {
-                self.moment_on == Some(monitor) && (self.cramped.get() == Some(monitor) || self.cfg.pill.at_rest == AtRest::Nothing && self.pill_below(monitor) == Pill::Idle)
-            }
+            // A pill that is not there at all comes out to say it, as it always did. One without room to grow makes room in
+            // itself, see `bar::pill`.
+            _ if self.inside_left(monitor).is_some() => self.moment_on == Some(monitor) && self.cfg.pill.at_rest == AtRest::Nothing && self.pill_below(monitor) == Pill::Idle,
             _ => false,
         };
         self.moment().filter(|_| own).unwrap_or_else(|| self.pill_below(monitor))
@@ -1408,8 +1411,18 @@ impl State {
     /// use; the pills of the others stay as they are.
     pub fn inside(&self, monitor: isize) -> Option<Pill> {
         let what = self.moment()?;
-        let inside = matches!(self.changes_at(), ChangesAt::InsideLeft | ChangesAt::InsideRight);
-        (inside && self.moment_on == Some(monitor) && self.pill(monitor) != what).then_some(what)
+        (self.inside_left(monitor).is_some() && self.moment_on == Some(monitor) && self.pill(monitor) != what).then_some(what)
+    }
+    /// Whether what has just changed goes inside the pill of that screen, and at which end: `true` the left one. Next to the
+    /// pill it goes in there too where the bar's line has no room beside it.
+    pub fn inside_left(&self, monitor: isize) -> Option<bool> {
+        match self.changes_at() {
+            ChangesAt::InsideLeft => Some(true),
+            ChangesAt::InsideRight => Some(false),
+            ChangesAt::Left if self.inward.get() == Some(monitor) => Some(true),
+            ChangesAt::Right if self.inward.get() == Some(monitor) => Some(false),
+            _ => None,
+        }
     }
     /// What has just changed and is told for a moment: the volume, the brightness, the language, or something small.
     pub fn moment(&self) -> Option<Pill> {
@@ -1431,7 +1444,7 @@ impl State {
     /// brightness are told.
     pub fn apart(&self, monitor: isize, full: bool) -> Option<Pill> {
         let panel = matches!(self.changes_at(), ChangesAt::Left | ChangesAt::Right | ChangesAt::Above | ChangesAt::Middle);
-        let what = self.moment().filter(|_| panel && self.moment_on == Some(monitor))?;
+        let what = self.moment().filter(|_| panel && self.moment_on == Some(monitor) && self.inward.get() != Some(monitor))?;
         (!full || matches!(what, Pill::Volume | Pill::Light)).then_some(what)
     }
     /// What it shows when that moment is over.
