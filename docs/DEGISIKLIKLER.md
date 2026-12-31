@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.14
+
+Düzeltildi:
+
+- **Kapsülün içinde** gösterilen değişiklik (ses, parlaklık, klavye) kısa adlı bir şarkı çalarken müziği tümden silmez. Yer
+  yetmezse önce şarkı adı, sonra dalga simgesi gizlenir; kapak resmi kalır ve kapsülün boyu değişmez.
+
 ## v0.7.1-bar.13
 
 Düzeltildi:

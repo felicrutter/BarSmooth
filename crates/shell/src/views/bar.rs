@@ -1313,7 +1313,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let part = inside_width(st, f.sh, ctx);
     // Without room to grow, the pill stays as long as it is: the song's title gives way to the part. Where it cannot give
     // enough, the pill says what has changed in place of what it shows, as long as that.
-    let mut give = 0.0;
+    let (mut give, mut pad) = (0.0, 0.0);
     if st.cramped.get() == Some(ctx.monitor) {
         let long = |give: f32| {
             let mut dry = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
@@ -1321,16 +1321,21 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             dry.x.ceil()
         };
         let whole = long(0.0);
-        if long(part) + part > whole + 0.5 {
+        let short = long(part);
+        if short + part > whole + 0.5 {
             return says(f, st, ctx, what, whole, 0.0, 0.0);
         }
         give = part;
+        // Where the words and the wave went as a whole, the pill keeps its length with room in place of them.
+        pad = whole - part - short;
     }
     if first {
         inside(f, st, what, true);
         says(f, st, ctx, now, wide, 0.0, give);
+        f.gap(pad);
     } else {
         says(f, st, ctx, now, wide, part, give);
+        f.gap(pad);
         inside(f, st, what, false);
     }
     if let Some(ui) = &mut f.ui {
@@ -1543,21 +1548,31 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
                 f.gap(8.0);
                 return;
             }
-            f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shorter = |w: f32| if give > 0.0 { (w - give).max(60.0).min(w) } else { w };
-            let shown = shorter(fit(w.clamp(60.0, 210.0), 104.0));
+            let shown = fit(w.clamp(60.0, 210.0), 104.0);
             let Some(keys) = keys else {
-                if singing(st) {
-                    f.add(shorter(fit(LYRIC.min(ctx.w * 0.16), 104.0)), |ui, r| sung(ui, st, t, r));
-                } else {
-                    f.add(shown, |ui, r| song(ui, st, t, r));
+                let words = if singing(st) { fit(LYRIC.min(ctx.w * 0.16), 104.0) } else { shown };
+                // For what has just changed beside it the words get shorter; if that is not enough they go, and then the wave
+                // too. The cover always stays, so that the music is still there.
+                let (words, wave) = if give <= 0.0 || words - give >= 60.0 { (Some(words - give.max(0.0)), true) } else { (None, words + 10.0 >= give) };
+                if let Some(words) = words {
+                    f.gap(10.0);
+                    if singing(st) {
+                        f.add(words, |ui, r| sung(ui, st, t, r));
+                    } else {
+                        f.add(words, |ui, r| song(ui, st, t, r));
+                    }
                 }
-                f.gap(14.0);
-                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-                f.gap(16.0);
+                if wave {
+                    f.gap(14.0);
+                    f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                    f.gap(16.0);
+                } else {
+                    f.gap(8.0);
+                }
                 return;
             };
+            f.gap(10.0);
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
             let room = keys.width - COVER;
             let left = room - 3.0 * KEY - 14.0;
@@ -2293,6 +2308,30 @@ mod tests {
         assert_eq!(look(100, false, true, false), (g::CHARGING[10], c.text), "full and plugged in all day is no news");
         assert_eq!(look(18, false, false, true), (g::SAVER[2], c.warn));
         assert_eq!(look(8, false, false, true), (g::SAVER[1], c.bad), "nearly empty counts for more");
+    }
+    #[test]
+    fn a_short_title_in_a_pill_without_room_lets_the_part_in_and_keeps_the_music() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(1440.0);
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        st.cfg.pill.changes_at = ChangesAt::InsideRight;
+        let whole = pill_width(&st, &sh, ctx);
+        for volume in [0.08, 0.0] {
+            (st.sound.volume, st.volume_until, st.moment_on) = (volume, Some(Instant::now() + Duration::from_secs(60)), Some(ctx.monitor));
+            st.cramped.set(Some(ctx.monitor));
+            assert_eq!(st.pill(ctx.monitor), Pill::Media, "the music goes on being shown at {volume}");
+            assert!(st.inside(ctx.monitor).is_some());
+            let part = inside_width(&st, &sh, ctx);
+            let mut dry = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+            says(&mut dry, &st, ctx, Pill::Media, 0.0, 0.0, part);
+            assert!(dry.x.ceil() + part <= whole + 0.5, "the title and the wave give way, the cover stays: {} + {part} > {whole}", dry.x);
+            let mut real = Flow { ui: None, sh: &sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+            pill(&mut real, &st, ctx);
+            assert!((real.x.ceil() - whole).abs() < 1.0, "the pill keeps its length at {volume}: {} != {whole}", real.x);
+        }
     }
     #[test]
     fn what_has_just_changed_is_said_short_inside_the_pill() {
