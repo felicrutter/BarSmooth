@@ -2386,7 +2386,9 @@ impl App {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         // What has just changed beside the music is not a part of it.
-        (self.st.cfg.pill.keys && what == Pill::Media).then(|| (s.m.id, f.rect.w - bar::inside_width(&self.st, &self.gfx.shared, s.ctx)))
+        // A pill without room to grow has given it from the music, which has it back when that is over.
+        let part = if self.st.cramped.get() == Some(s.m.id) { 0.0 } else { bar::inside_width(&self.st, &self.gfx.shared, s.ctx) };
+        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w - part))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {

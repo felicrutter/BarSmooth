@@ -1574,8 +1574,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
             };
             f.gap(10.0);
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            // What has just changed inside it takes from them too: then only the key to play is left, and in the end not even that.
+            let width = (keys.width - give.max(0.0)).max(COVER + 8.0);
+            let room = width - COVER;
             let left = room - 3.0 * KEY - 14.0;
+            if room - 8.0 < 3.0 * KEY {
+                if room - 8.0 >= KEY {
+                    f.gap((room - 8.0 - KEY) / 2.0);
+                    f.add(KEY, |ui, r| {
+                        ui.icon_button(r.center(30.0, 30.0), play.0, play.1, Act::Media(Cmd::Toggle));
+                    });
+                }
+                f.x = start + width;
+                return;
+            }
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
                 f.gap(6.0);
@@ -1602,7 +1614,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
                     }
                 });
             }
-            f.x = start + keys.width;
+            f.x = start + width;
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -2318,8 +2330,15 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.track = Some(crate::state::tests::track("player", true));
         st.cfg.pill.changes_at = ChangesAt::InsideRight;
-        let whole = pill_width(&st, &sh, ctx);
-        for volume in [0.08, 0.0] {
+        for (pointed, volume) in [(false, 0.08), (false, 0.0), (true, 0.08), (true, 0.0)] {
+            (st.volume_until, st.keys) = (None, None);
+            st.cramped.set(None);
+            let mut whole = pill_width(&st, &sh, ctx);
+            if pointed {
+                // With the pointer over it, the keys are there, as long as the pill was.
+                st.keys = Some(Keys { monitor: ctx.monitor, width: whole, hold: false });
+                whole = pill_width(&st, &sh, ctx);
+            }
             (st.sound.volume, st.volume_until, st.moment_on) = (volume, Some(Instant::now() + Duration::from_secs(60)), Some(ctx.monitor));
             st.cramped.set(Some(ctx.monitor));
             assert_eq!(st.pill(ctx.monitor), Pill::Media, "the music goes on being shown at {volume}");

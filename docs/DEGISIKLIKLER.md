@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.15
+
+Düzeltildi:
+
+- Fare müzik kapsülünün üstündeyken (çalma düğmeleri açıkken) ses, parlaklık ya da klavye değişince kapsül artık müziği bırakıp
+  yalnızca sesi göstermez. Önce şarkı adı, sonra önceki/sonraki düğmeleri yer açar; kapak ve oynat düğmesi kalır.
+
 ## v0.7.1-bar.14
 
 Düzeltildi:
