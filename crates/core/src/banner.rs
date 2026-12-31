@@ -3,12 +3,18 @@ use std::time::{Duration, Instant};
 
 /// The notification may be read a moment before its banner shows.
 const BEFORE: Duration = Duration::from_secs(2);
+/// Or a while before: the banner can be slow to come, and then it says what was read.
+const EARLIER: Duration = Duration::from_secs(6);
+/// The notification may be read some time after its banner was brought back, which then goes again.
+const LATER: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default)]
 pub struct Banner {
     shown: Option<Instant>,
     told: Option<Instant>,
     asked: Option<Instant>,
+    /// When a banner nobody could explain was brought back.
+    back: Option<Instant>,
 }
 impl Banner {
     /// Windows has shown a banner, and it was put away. Is it one that is needed?
@@ -26,7 +32,15 @@ impl Banner {
     }
     /// Asked some time after the banner: is it still not known what it was about?
     pub fn missed(&mut self) -> bool {
-        self.shown.take().is_some_and(|s| self.told.is_none_or(|t| t + BEFORE < s))
+        let missed = self.shown.take().is_some_and(|s| self.told.is_none_or(|t| t + EARLIER < s));
+        if missed {
+            self.back = Some(Instant::now());
+        }
+        missed
+    }
+    /// A notification has been read after all. Was its banner brought back for want of it, a moment ago?
+    pub fn explained(&mut self, now: Instant) -> bool {
+        self.back.take().is_some_and(|b| now.saturating_duration_since(b) <= LATER)
     }
 }
 
@@ -50,7 +64,13 @@ mod tests {
         }
         // That was about the one before.
         b.shown(at(30_000));
+        b.told(at(26_000));
+        assert!(!b.missed(), "the banner was slow");
+        b.shown(at(40_000));
         assert!(b.missed());
+        // What it was about is known now: it goes again, once.
+        assert!(b.explained(Instant::now()));
+        assert!(!b.explained(Instant::now()));
     }
     #[test]
     fn a_banner_that_is_needed_may_come_later() {

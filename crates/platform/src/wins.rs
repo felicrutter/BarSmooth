@@ -1010,6 +1010,18 @@ pub fn let_banner() -> bool {
     true
 }
 
+/// Put away again the banner that was brought back, now that we say what it says. `false` if it is gone already.
+pub fn take_banner_back() -> bool {
+    let mut b = BANNER.lock().unwrap();
+    let h = hwnd(std::mem::take(&mut b.1));
+    let mut r = RECT::default();
+    if h.is_invalid() || cloaked(h) || unsafe { GetWindowRect(h, &mut r) }.is_err() || r.top >= BELOW {
+        return false;
+    }
+    put(h, r.left, BELOW);
+    b.0 = Some((id(h), r.left, r.top));
+    true
+}
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.

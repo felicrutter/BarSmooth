@@ -3393,6 +3393,10 @@ impl App {
                 if asks && !banner {
                     self.banner.asked(Instant::now());
                 }
+                // Late, but now we say it: the banner that came back for want of it goes again.
+                if !new.is_empty() && !asks && wins::NO_BANNERS.load(Relaxed) && self.banner.explained(Instant::now()) {
+                    wins::take_banner_back();
+                }
                 // Pictures of people go when their messages do.
                 let (notes, read) = (&self.st.notes, self.st.message.as_ref().map(|t| &t.note));
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().chain(read).any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));

@@ -9,6 +9,11 @@ Değişti:
 - Dock'ta bir uygulamanın pencere önizlemeleri artık açıldıkları sırayla dizilir: ilk açılan pencere hep solda durur,
   sonradan açılanlar sağa eklenir. Hangi pencerenin kullanıldığı sırayı değiştirmez.
 
+Düzeltildi:
+
+- **Windows bildirimlerini gizle** açıkken Windows'un bildirim kutusu nadiren kapsüldeki bildirimle birlikte çıkmaz. Bildirim geç
+  okunduğunda geri getirilen kutu yeniden gizlenir; kutu bildirimden birkaç saniye sonra gelse de gizli kalır.
+
 ## v0.7.1-bar.16
 
 Düzeltildi:
