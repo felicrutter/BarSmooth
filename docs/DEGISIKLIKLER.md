@@ -2,6 +2,21 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.23
+
+Eklendi:
+
+- Çubuğun sağ tık menüsünde "BarSmooth'u yeniden başlat" var. Çubuk bir şekilde bozulursa programın nerede olduğunu
+  bilmeden yeniden başlatılabilir.
+
+Düzeltildi:
+
+- Tam ekran bir oyundan çıkınca çubuk yarım değişmiş kalabiliyordu: simgeler ezik, yazılar üst üste. Artık oyundan
+  çıktıktan bir buçuk saniye sonra çubuk baştan kurulur. O sırada bir panel ya da menü açıksa biraz sonra kurulur.
+- Hız testi dört bağlantıyla aynı anda ölçer; tek bağlantı hızlı bir hattı dolduramıyordu. İndirme ve yükleme sekizer
+  saniye sürer, ilk iki saniye sayılmaz. Cloudflare büyük istekleri geri çevirirse istekler küçülür, yine de çevirirse o
+  ana kadar ölçülen gösterilir ve öbür yön yine ölçülür.
+
 ## v0.7.1-bar.22
 
 Düzeltildi:
