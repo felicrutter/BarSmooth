@@ -371,6 +371,9 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
+    /// The bars are made again at the next look at the screens, even when the screens are the same: a game that had
+    /// them can leave them half changed.
+    anew: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     /// The taskbar of Explorer that knows of us.
@@ -568,6 +571,7 @@ impl App {
             reached: vec![],
             revealed: None,
             game: false,
+            anew: false,
             xbox: false,
             explorer: taskbar::main_bar(),
             rooms: taskbar::Rooms::now(),
@@ -2274,7 +2278,12 @@ impl App {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
-        if same {
+        // Not under the hands of somebody who has just come back from the game and opened something.
+        let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+        if self.anew && busy {
+            self.after(Tick::Display, 1500);
+        }
+        if same && (!self.anew || busy) {
             let lost = self.gfx.recover();
             // By now the next try may be half a minute away, or there is none left.
             if self.unpainted.woke() || lost {
@@ -2293,6 +2302,7 @@ impl App {
             }
             return;
         }
+        self.anew = false;
         self.start_over();
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
@@ -2715,10 +2725,16 @@ impl App {
         if changed {
             self.game = game;
             if game {
+                // Back in the game before the bars were made again: that waits for the next time it is left.
+                self.anew = false;
                 self.close(false);
                 self.take_keys();
             } else {
                 self.take_over();
+                // A game that changed the resolution, or went in and out of full screen, may have left the bars out of
+                // shape, and nothing is told of it. Once the screens have settled they are made again.
+                self.anew = true;
+                self.later(Tick::Display, 1500);
             }
             self.dirty |= topic::CLOCK;
         }
