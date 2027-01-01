@@ -195,6 +195,7 @@ File Explorer = مستكشف الملفات
 Run = تشغيل
 Shut down or sign out = إيقاف التشغيل أو تسجيل الخروج
 Restart Explorer = إعادة تشغيل المستكشف
+Restart BarSmooth = إعادة تشغيل BarSmooth
 Quit = خروج
 Lock = قفل
 Sleep = سكون

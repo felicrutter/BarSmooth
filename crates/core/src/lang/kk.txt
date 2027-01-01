@@ -191,6 +191,7 @@ File Explorer = Файл жетекшісі
 Run = Іске қосу
 Shut down or sign out = Өшіру не жүйеден шығу
 Restart Explorer = Жетекшіні қайта іске қосу
+Restart BarSmooth = BarSmooth қайта іске қосу
 Quit = BarSmooth-тан шығу
 Lock = Құлыптау
 Sleep = Ұйқы режимі

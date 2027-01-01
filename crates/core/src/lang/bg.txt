@@ -193,6 +193,7 @@ File Explorer = Explorer
 Run = Изпълнение
 Shut down or sign out = Изключване или излизане
 Restart Explorer = Рестартиране на Explorer
+Restart BarSmooth = Рестартиране на BarSmooth
 Quit = Изход от BarSmooth
 Lock = Заключване
 Sleep = Заспиване

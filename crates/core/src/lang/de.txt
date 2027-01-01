@@ -186,6 +186,7 @@ File Explorer = Datei-Explorer
 Run = Ausführen
 Shut down or sign out = Herunterfahren oder abmelden
 Restart Explorer = Explorer neu starten
+Restart BarSmooth = BarSmooth neu starten
 Quit = Beenden
 Lock = Sperren
 Sleep = Energiesparen

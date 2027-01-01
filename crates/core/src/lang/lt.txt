@@ -192,6 +192,7 @@ File Explorer = „Explorer“
 Run = Vykdyti
 Shut down or sign out = Išjungti arba atsijungti
 Restart Explorer = Paleisti „Explorer“ iš naujo
+Restart BarSmooth = Paleisti „BarSmooth“ iš naujo
 Quit = Išeiti iš „BarSmooth“
 Lock = Užrakinti
 Sleep = Miego režimas

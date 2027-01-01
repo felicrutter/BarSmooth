@@ -191,6 +191,7 @@ File Explorer = Trình khám phá tệp
 Run = Chạy
 Shut down or sign out = Tắt máy hoặc đăng xuất
 Restart Explorer = Khởi động lại Explorer
+Restart BarSmooth = Khởi động lại BarSmooth
 Quit = Thoát
 Lock = Khóa
 Sleep = Ngủ

@@ -194,6 +194,7 @@ File Explorer = Explorador de fitxers
 Run = Executa
 Shut down or sign out = Apaga o tanca la sessió
 Restart Explorer = Reinicia l'Explorador de fitxers
+Restart BarSmooth = Reinicia BarSmooth
 Quit = Surt
 Lock = Bloqueja
 Sleep = Suspèn

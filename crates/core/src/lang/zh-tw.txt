@@ -189,6 +189,7 @@ File Explorer = 檔案總管
 Run = 執行
 Shut down or sign out = 關機或登出
 Restart Explorer = 重新啟動檔案總管
+Restart BarSmooth = 重新啟動 BarSmooth
 Quit = 結束 BarSmooth
 Lock = 鎖定
 Sleep = 睡眠

@@ -79,6 +79,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
+            | Act::Restart
             | Act::Keyboard(_)
             | Act::Agree(..)
             | Act::Disagree(_)
@@ -844,6 +845,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Restart => {
+                if crate::guard::restart(self.run.trial).is_ok() {
+                    self.quit();
+                }
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

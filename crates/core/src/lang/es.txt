@@ -193,6 +193,7 @@ File Explorer = Explorador de archivos
 Run = Ejecutar
 Shut down or sign out = Apagar o cerrar sesión
 Restart Explorer = Reiniciar el Explorador de archivos
+Restart BarSmooth = Reiniciar BarSmooth
 Quit = Salir
 Lock = Bloquear
 Sleep = Suspender

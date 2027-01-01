@@ -185,6 +185,7 @@ File Explorer = Esplora file
 Run = Esegui
 Shut down or sign out = Arresta o disconnetti
 Restart Explorer = Riavvia Esplora file
+Restart BarSmooth = Riavvia BarSmooth
 Quit = Esci
 Lock = Blocca
 Sleep = Sospendi

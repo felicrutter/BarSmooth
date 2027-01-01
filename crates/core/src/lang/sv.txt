@@ -190,6 +190,7 @@ File Explorer = Utforskaren
 Run = Kör
 Shut down or sign out = Stäng av eller logga ut
 Restart Explorer = Starta om Utforskaren
+Restart BarSmooth = Starta om BarSmooth
 Quit = Avsluta BarSmooth
 Lock = Lås
 Sleep = Strömsparläge

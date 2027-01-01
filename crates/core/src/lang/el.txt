@@ -190,6 +190,7 @@ File Explorer = Εξερεύνηση αρχείων
 Run = Εκτέλεση
 Shut down or sign out = Τερματισμός ή αποσύνδεση
 Restart Explorer = Επανεκκίνηση Εξερεύνησης
+Restart BarSmooth = Επανεκκίνηση του BarSmooth
 Quit = Έξοδος από το BarSmooth
 Lock = Κλείδωμα
 Sleep = Αναστολή

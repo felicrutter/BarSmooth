@@ -185,6 +185,7 @@ File Explorer = Eksplorator plików
 Run = Uruchom
 Shut down or sign out = Zamknij lub wyloguj się
 Restart Explorer = Uruchom ponownie Eksploratora
+Restart BarSmooth = Uruchom ponownie BarSmooth
 Quit = Zakończ
 Lock = Zablokuj
 Sleep = Uśpij

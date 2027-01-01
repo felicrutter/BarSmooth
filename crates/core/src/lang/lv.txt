@@ -192,6 +192,7 @@ File Explorer = Explorer
 Run = Palaist
 Shut down or sign out = Izslēgt vai izrakstīties
 Restart Explorer = Restartēt Explorer
+Restart BarSmooth = Restartēt BarSmooth
 Quit = Iziet no BarSmooth
 Lock = Bloķēt
 Sleep = Miega režīms

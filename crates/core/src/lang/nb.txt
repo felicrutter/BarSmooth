@@ -191,6 +191,7 @@ File Explorer = Filutforsker
 Run = Kjør
 Shut down or sign out = Slå av eller logg av
 Restart Explorer = Start Filutforsker på nytt
+Restart BarSmooth = Start BarSmooth på nytt
 Quit = Avslutt BarSmooth
 Lock = Lås
 Sleep = Hvilemodus

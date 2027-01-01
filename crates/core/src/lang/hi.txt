@@ -186,6 +186,7 @@ File Explorer = Explorer
 Run = चलाएँ
 Shut down or sign out = शट डाउन या साइन आउट करें
 Restart Explorer = Explorer फिर से शुरू करें
+Restart BarSmooth = BarSmooth फिर से शुरू करें
 Quit = BarSmooth से बाहर निकलें
 Lock = लॉक करें
 Sleep = स्लीप

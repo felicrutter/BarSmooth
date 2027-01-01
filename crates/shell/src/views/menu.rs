@@ -219,6 +219,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
+                i(g::RESTART, tr("Restart BarSmooth"), Act::Restart),
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v

@@ -187,6 +187,7 @@ File Explorer = Проводник
 Run = Выполнить
 Shut down or sign out = Завершение работы или выход из системы
 Restart Explorer = Перезапустить Проводник
+Restart BarSmooth = Перезапустить BarSmooth
 Quit = Выйти
 Lock = Заблокировать
 Sleep = Спящий режим

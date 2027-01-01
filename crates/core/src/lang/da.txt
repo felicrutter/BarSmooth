@@ -190,6 +190,7 @@ File Explorer = Stifinder
 Run = Kør
 Shut down or sign out = Luk computeren eller log af
 Restart Explorer = Genstart Stifinder
+Restart BarSmooth = Genstart BarSmooth
 Quit = Afslut BarSmooth
 Lock = Lås
 Sleep = Slumre

@@ -189,6 +189,7 @@ File Explorer = File Explorer
 Run = Jalankan
 Shut down or sign out = Matikan atau keluar akun
 Restart Explorer = Mulai ulang Explorer
+Restart BarSmooth = Mulai ulang BarSmooth
 Quit = Tutup BarSmooth
 Lock = Kunci
 Sleep = Tidur

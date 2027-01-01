@@ -188,6 +188,7 @@ File Explorer = Explorer
 Run = Executare
 Shut down or sign out = Închide computerul sau deconectează-te
 Restart Explorer = Repornește Explorer
+Restart BarSmooth = Repornește BarSmooth
 Quit = Ieși din BarSmooth
 Lock = Blochează
 Sleep = Repaus

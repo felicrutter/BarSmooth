@@ -191,6 +191,7 @@ File Explorer = File Explorer
 Run = เรียกใช้
 Shut down or sign out = ปิดเครื่องหรือออกจากระบบ
 Restart Explorer = รีสตาร์ท Explorer
+Restart BarSmooth = รีสตาร์ท BarSmooth
 Quit = ออกจากโปรแกรม
 Lock = ล็อก
 Sleep = พักเครื่อง

@@ -192,6 +192,7 @@ File Explorer = Raziskovalec
 Run = Zaženi
 Shut down or sign out = Zaustavitev ali odjava
 Restart Explorer = Znova zaženi Raziskovalca
+Restart BarSmooth = Znova zaženi BarSmooth
 Quit = Zapri BarSmooth
 Lock = Zakleni
 Sleep = Spanje

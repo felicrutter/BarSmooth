@@ -190,6 +190,7 @@ File Explorer = Explorer
 Run = Käivita
 Shut down or sign out = Lülita välja või logi välja
 Restart Explorer = Taaskäivita Explorer
+Restart BarSmooth = Taaskäivita BarSmooth
 Quit = Välju BarSmoothist
 Lock = Lukusta
 Sleep = Unerežiim

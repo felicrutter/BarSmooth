@@ -195,6 +195,7 @@ File Explorer = کاوشگر فایل
 Run = اجرا
 Shut down or sign out = خاموش کردن یا خروج از حساب
 Restart Explorer = راه‌اندازی مجدد Explorer
+Restart BarSmooth = راه‌اندازی مجدد BarSmooth
 Quit = خروج
 Lock = قفل
 Sleep = خواب

@@ -192,6 +192,7 @@ File Explorer = Prieskumník
 Run = Spustiť
 Shut down or sign out = Vypnúť alebo odhlásiť sa
 Restart Explorer = Reštartovať Prieskumníka
+Restart BarSmooth = Reštartovať BarSmooth
 Quit = Ukončiť BarSmooth
 Lock = Zamknúť
 Sleep = Uspať

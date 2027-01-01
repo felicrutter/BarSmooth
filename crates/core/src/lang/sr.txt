@@ -193,6 +193,7 @@ File Explorer = Explorer
 Run = Pokreni
 Shut down or sign out = Isključivanje ili odjavljivanje
 Restart Explorer = Ponovo pokreni Explorer
+Restart BarSmooth = Ponovo pokreni BarSmooth
 Quit = Zatvori BarSmooth
 Lock = Zaključaj
 Sleep = Spavanje

@@ -117,6 +117,22 @@ pub fn alone() -> bool {
         ours
     }
 }
+/// Start again: a new copy waits for this one to end, then starts as this one did.
+pub fn restart(trial: bool) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let pid = std::process::id().to_string();
+    Command::new(exe).args(["--restart", &pid]).args(trial.then_some("--try")).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop)
+}
+/// The new copy of `restart`, before it is one.
+pub fn come_back(pid: u32, args: &[String]) {
+    if !ended(pid, Duration::from_secs(20)) {
+        smooth_platform::wins::end(pid);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+    }
+}
+
 /// Wait for a process to end, but not for longer than that.
 pub fn ended(pid: u32, time: Duration) -> bool {
     unsafe {

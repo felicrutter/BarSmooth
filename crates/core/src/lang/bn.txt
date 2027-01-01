@@ -189,6 +189,7 @@ File Explorer = ফাইল এক্সপ্লোরার
 Run = রান
 Shut down or sign out = শাট ডাউন বা সাইন আউট
 Restart Explorer = এক্সপ্লোরার রিস্টার্ট করো
+Restart BarSmooth = BarSmooth রিস্টার্ট করো
 Quit = BarSmooth বন্ধ করো
 Lock = লক করো
 Sleep = স্লিপ

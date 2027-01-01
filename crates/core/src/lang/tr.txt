@@ -190,6 +190,7 @@ File Explorer = Dosya Gezgini
 Run = Çalıştır
 Shut down or sign out = Kapat veya oturumu kapat
 Restart Explorer = Dosya Gezgini’ni yeniden başlat
+Restart BarSmooth = BarSmooth’u yeniden başlat
 Quit = Çık
 Lock = Kilitle
 Sleep = Uyku

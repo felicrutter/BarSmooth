@@ -187,6 +187,7 @@ File Explorer = Fájlkezelő
 Run = Futtatás
 Shut down or sign out = Leállítás vagy kijelentkezés
 Restart Explorer = Az Explorer újraindítása
+Restart BarSmooth = A BarSmooth újraindítása
 Quit = Kilépés
 Lock = Zárolás
 Sleep = Alvó állapot

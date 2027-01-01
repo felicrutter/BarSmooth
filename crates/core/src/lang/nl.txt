@@ -191,6 +191,7 @@ File Explorer = Verkenner
 Run = Uitvoeren
 Shut down or sign out = Afsluiten of afmelden
 Restart Explorer = Verkenner opnieuw starten
+Restart BarSmooth = BarSmooth opnieuw starten
 Quit = BarSmooth afsluiten
 Lock = Vergrendelen
 Sleep = Slaapstand

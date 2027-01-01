@@ -186,6 +186,7 @@ File Explorer = Průzkumník souborů
 Run = Spustit
 Shut down or sign out = Vypnout nebo se odhlásit
 Restart Explorer = Restartovat Průzkumníka
+Restart BarSmooth = Restartovat BarSmooth
 Quit = Ukončit
 Lock = Zamknout
 Sleep = Uspat

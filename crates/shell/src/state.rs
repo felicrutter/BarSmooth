@@ -443,6 +443,8 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    /// End and start again, for a bar that has gone wrong.
+    Restart,
     RestartExplorer,
     /// Yes to the card whose file has this hash.
     Agree(Id, String),

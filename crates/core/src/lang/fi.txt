@@ -191,6 +191,7 @@ File Explorer = Resurssienhallinta
 Run = Suorita
 Shut down or sign out = Sammuta tai kirjaudu ulos
 Restart Explorer = Käynnistä Resurssienhallinta uudelleen
+Restart BarSmooth = Käynnistä BarSmooth uudelleen
 Quit = Lopeta BarSmooth
 Lock = Lukitse
 Sleep = Lepotila
