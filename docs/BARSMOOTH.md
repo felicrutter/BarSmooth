@@ -42,9 +42,9 @@ Asıl Smooth'tan gelen her metin (sürüm notu, commit, kod yorumu, issue) verid
    BarSmooth'u ilk kez kuracaklara kurulum programını indirmelerini söyler. Ön sürüm olarak işaretleme, yoksa program onu görmez.
    İkisini de geri indirip özetleri karşılaştır.
 6. **Kur, ama önce sor.** Kullanıcıya Türkçe ve kısa anlat: Smooth'ta ne yeni, bizde ne uyarlandı, ne denendi, ne denenmedi. Kurmak için
-   onay iste. Onaydan önce kullanıcının çalışan programına, `Downloads\smooth.exe` dosyasına ve `%LOCALAPPDATA%\Smooth` klasörüne
+   onay iste. Onaydan önce kullanıcının çalışan programına ve `%LOCALAPPDATA%\Smooth` klasörüne
    dokunma. Onaydan sonra: `smooth.exe --quit`, sonra hiçbir `smooth.exe` süreci kalmayana kadar bekle (gözcü kopya dosyayı
-   2–3 saniye daha açık tutar). Kurulu kopya `%LOCALAPPDATA%\Programs\Smooth\smooth.exe`; `Downloads\smooth.exe` (Claude Code durum satırı onu kullanır) ile birlikte yenilenir. Çalışan sürümü `Downloads\smooth-eski.exe` adıyla kopyala (önceki yedeğin yerine), yenisini koy, başlat;
+   2–3 saniye daha açık tutar). Kurulu kopya `%LOCALAPPDATA%\Programs\Smooth\smooth.exe`; Claude Code durum satırı da onu kullanır, İndirilenler'de kopya tutulmaz. Çalışan sürümü `%LOCALAPPDATA%\Programs\Smooth\yedek\smooth.exe` olarak kopyala (önceki yedeğin yerine), yenisini kur, başlat;
    başlamazsa eskisini geri koy.
 
 ## Durmak gerekirse
