@@ -1192,7 +1192,8 @@ mod tests {
                     // It says each of them at the same end, and with a width of its own.
                     let outer = |r: &Rect| if end == Zone::Left { r.x } else { r.right() };
                     assert!(told.iter().chain(&rest).all(|r| (outer(r) - outer(&told[0])).abs() < 0.01), "{told:?}");
-                    assert!(told[0].w < told[1].w && told[3].h > told[1].h, "{told:?}");
+                    // A short title and a long one take as much room, so that a new song moves nothing.
+                    assert!((told[0].w - told[1].w).abs() < 0.01 && told[3].h > told[1].h, "{told:?}");
                 }
             }
         }

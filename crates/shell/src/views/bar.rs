@@ -1277,6 +1277,8 @@ const TOAST_W: f32 = 240.0;
 /// How wide a key of the music is, and what is before the title.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
+/// How wide the title and the artist of a song are, whatever is playing.
+const SONG: f32 = 210.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
@@ -1574,8 +1576,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32, after: f32, g
                 f.gap(8.0);
                 return;
             }
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = fit(w.clamp(60.0, 210.0), 104.0);
+            // One width for every song, or the dock would move each time the music or the video changes. A longer title runs.
+            let shown = fit(SONG, 104.0);
             let Some(keys) = keys else {
                 let words = if singing(st) { fit(LYRIC.min(ctx.w * 0.16), 104.0) } else { shown };
                 // For what has just changed beside it the words get shorter; if that is not enough they go, and then the wave
@@ -2448,6 +2450,24 @@ mod tests {
             pill(&mut real, &st, ctx);
             assert!((real.x.ceil() - whole).abs() < 1.0, "the pill keeps its length at {volume}: {} != {whole}", real.x);
         }
+    }
+    #[test]
+    fn every_song_makes_the_pill_as_wide() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut ctx = crate::ui::tests::screen(1440.0);
+        ctx.w = 2560.0;
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        let mut width = |title: &str, artist: &str| {
+            if let Some(t) = &mut st.track {
+                (t.title, t.artist) = (title.into(), artist.into());
+            }
+            pill_width(&st, &sh, ctx)
+        };
+        let short = width("Hm", "");
+        assert_eq!(short, width("A song with a rather long title for the pill", "Somebody"));
+        assert_eq!(short, width("Video", "A channel"));
     }
     #[test]
     fn a_notification_in_a_pill_without_room_makes_room_for_what_has_just_changed() {
