@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.1-bar.24
+
+Düzeltildi:
+
+- Müzik ya da video değiştikçe kapsül başlığın uzunluğuna göre daralıp genişliyor, dock da her seferinde kayıyordu.
+  Artık her şarkı ve video aynı genişliği kaplar; sığmayan başlık kayarak akar.
+
 ## v0.7.1-bar.23
 
 Eklendi:
