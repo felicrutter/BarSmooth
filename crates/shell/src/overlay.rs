@@ -118,7 +118,8 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-        What::Home if st.cfg.bar.floating_panels && !st.cfg.bar.edge.upright() => layout::popover_middle(st, ctx, s),
+        // A pill at an end keeps Home above itself, where it was clicked.
+        What::Home if st.cfg.bar.floating_panels && !st.cfg.bar.edge.upright() && !st.cfg.bar.pill_at_end() => layout::popover_middle(st, ctx, s),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -1946,6 +1947,11 @@ mod tests {
         let from = rect(200.0, 1040.0, 120.0, 40.0);
         let r = place_of(&st, &sh, ctx, &Panel { what: What::Home, monitor: 0, from }, None);
         assert!((r.x + r.w / 2.0 - ctx.w / 2.0).abs() <= 1.0, "{r:?}");
+        // With the pill at an end, Home opens above the pill instead.
+        (st.cfg.bar.order, st.cfg.bar.left, st.cfg.bar.right) = (vec![Island::Apps, Island::Status], vec![], vec![Island::Pill]);
+        let from = rect(1500.0, 1040.0, 190.0, 40.0);
+        let r = place_of(&st, &sh, ctx, &Panel { what: What::Home, monitor: 0, from }, None);
+        assert!(r.x <= from.cx() && from.cx() <= r.right() && r.bottom() <= from.y, "{r:?}");
     }
     #[test]
     fn a_pill_never_lies_on_what_is_open_beside_an_upright_bar() {

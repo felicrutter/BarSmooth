@@ -10,7 +10,8 @@ BarSmooth, [Smooth](https://github.com/fursonek/smooth) programının kendi değ
 - `gelistirme` = bizim dalımız. Sürüm etiketi `v<Smooth sürümü>-bar.<n>`; aynı Smooth sürümüyle ikinci kez çıkarsak `n` artar.
 - Neyi değiştirdiğimiz: [DEGISIKLIKLER.md](DEGISIKLIKLER.md).
 
-`scripts/yeni-surum-var-mi.ps1` her gün bakar; yeni sürüm yoksa hiçbir şey başlamaz.
+`scripts/yeni-surum-var-mi.ps1` her gün bakar; yeni sürüm yoksa hiçbir şey başlamaz. Varsa Orca'daki günlük görev yalnızca kullanıcıya
+haber verir ve sürümü `.git\barsmooth-bekliyor` dosyasına yazar. Aşağıdaki adımlar ancak kullanıcı "alalım" deyince başlar.
 
 ## Yeni sürüm gelince
 
