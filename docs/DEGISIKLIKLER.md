@@ -2,6 +2,29 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.2-bar.1
+
+Smooth 0.7.2 ile birleşti. Smooth bu sürümde 160'tan fazla hata düzeltti.
+
+Smooth'un kendisi yaptığı için bizimkiler kaldırıldı, yerine Smooth'unki kullanılıyor:
+
+- Windows'un ayrı tuttuğu VPN bağlantılarını listeleyip bağlamak.
+- Smooth yönetici olarak çalışsa da açtığı programların yönetici haklarını almaması. Bizim fazladan bir korumamız kaldı:
+  yönetici olarak çalışırken bir dosyayı "düzenle" komutuyla açmıyoruz.
+- Yeniden başlatmadan sonra uygulamaların yalnızca Windows'ta öyle ayarlıysa açılması.
+- Başka bir program Alt ya da Win tuşunu tuttuğunda Alt+Tab'ın ve Başlat'ın iki kez açılmaması.
+- Ekran kartı aygıtı bozulunca yeniden kurulması.
+- Tepsi simgelerini Explorer'a yeniden sormak (yalnızca mesaj alan pencereler dahil).
+- Ekran boyutunda ama görünmeyen bir pencerenin tam ekran sayılmaması.
+- Siyah beyaz tepsi simgelerini çizmek. Smooth'unkinde simgenin arka planı tersine çeviren noktaları beyaz değil saydam
+  çizilir; bizim bunu denetleyen testimiz de özelliğimizle birlikte kaldırıldı.
+
+Bizde kalan ve Smooth'un yeni koduna uyarlananlar:
+
+- Explorer'ın yeniden eklediği ama gizli sandığı tepsi simgeleri görünür.
+- Dock, tamamen saydam ya da sıfır boyuta kırpılmış pencereleri açık pencere saymaz.
+- Dock'ta tek tıklama, her zaman üstte duran bir pencere varken de uygulamanın ilk penceresini öne getirir.
+
 ## v0.7.1-bar.24
 
 Düzeltildi:

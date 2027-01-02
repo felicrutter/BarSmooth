@@ -6,7 +6,7 @@ use std::fmt;
 /// Where releases come from. BarSmooth: ours, because those of Smooth itself lack our changes and would take the place of them.
 pub const REPO: &str = "felicrutter/BarSmooth";
 /// BarSmooth: which of our builds of this version of Smooth it is. The tag of its release is `v<version>-bar.<BUILD>`.
-pub const BUILD: u32 = 24;
+pub const BUILD: u32 = 1;
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
@@ -116,7 +116,13 @@ fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(a) = rest.find('[') {
-        let Some((b, c)) = rest[a..].find("](").and_then(|b| Some((a + b, a + b + rest[a + b..].find(')')?))) else { break };
+        let Some(b) = rest[a + 1..].find("](").map(|b| a + 1 + b) else { break };
+        if let Some(inner) = rest[a + 1..b].rfind('[') {
+            out += &rest[..a + 1 + inner];
+            rest = &rest[a + 1 + inner..];
+            continue;
+        }
+        let Some(c) = rest[b + 2..].find(')').map(|c| b + 2 + c) else { break };
         out += &rest[..a];
         out += &rest[a + 1..b];
         rest = &rest[c + 1..];
@@ -247,5 +253,11 @@ mod tests {
         m.failed = "0.3.1".into();
         assert_eq!(m.begin(Version(0, 2, 0, 1)), Some(News::Failed("0.3.1".into())));
         assert_eq!(m.begin(Version(0, 2, 0, 1)), None);
+    }
+    #[test]
+    fn bracketed_text_before_a_link_is_kept() {
+        assert_eq!(plain("[fix] see [notes](https://example.com)"), "[fix] see notes");
+        assert_eq!(plain("[unclosed [link](https://example.com)"), "[unclosed link");
+        assert_eq!(plain("[](https://example.com)"), "");
     }
 }

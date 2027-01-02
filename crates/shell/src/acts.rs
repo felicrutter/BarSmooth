@@ -34,7 +34,10 @@ pub struct At {
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
 pub fn launch(tools: &Tools, target: &str) -> bool {
     vault::lend(target);
-    if let Some((t, words)) = Tool::of(target, std::path::Path::new(target).is_dir()) {
+    // Only Explorer knows the names Windows has for its folders.
+    let place = Some(target).filter(|t| t.starts_with("shell:") && tools.chosen(Tool::Files).is_some()).and_then(util::place);
+    let at = place.as_deref().unwrap_or(target);
+    if let Some((t, words)) = Tool::of(at, std::path::Path::new(at).is_dir()) {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
             return util::run(p, &words, false);
@@ -72,7 +75,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::ResetIcon(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
-            | Act::EndTask(_)
+            | Act::EndTask(..)
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
@@ -84,6 +87,12 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Agree(..)
             | Act::Disagree(_)
     )
+}
+
+/// The window of an app that comes after the one in use: the one at the very back, so that clicking again goes through all of them.
+/// The one in use can be at the back itself, when another window was put above it without getting the keyboard.
+fn after(windows: &[isize], active: isize) -> isize {
+    windows.iter().rev().copied().find(|h| *h != active).unwrap_or(active)
 }
 
 impl App {
@@ -114,7 +123,9 @@ impl App {
     /// So many desktops further, but not past the last or the first one.
     pub fn next_desk(&mut self, by: isize) {
         let now = self.st.desks.shown as isize;
-        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        // Nobody may have said yet which ones there are.
+        let last = self.st.desks.all.len().saturating_sub(1) as isize;
+        let to = (now + by).clamp(0, last);
         if to != now {
             self.at_desks(|| desks::go(to - now));
         }
@@ -283,7 +294,9 @@ impl App {
             Act::HideApp(id) => {
                 let profile = self.st.profile(&id).cloned();
                 self.set(|c| {
-                    c.bar.hidden_apps.push(id.clone());
+                    if !c.bar.hidden_apps.contains(&id) {
+                        c.bar.hidden_apps.push(id.clone());
+                    }
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
             }
@@ -300,10 +313,8 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
-                pids.sort_unstable();
-                pids.dedup();
+            Act::EndTask(id, window) => {
+                let pids = self.st.programs(&id, window);
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
@@ -320,10 +331,7 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
-            Act::Window(h) => {
-                self.close(false);
-                wins::activate(h);
-            }
+            Act::Window(h) => self.pick_window(h),
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
@@ -437,6 +445,10 @@ impl App {
             }
             Act::StashClear => {
                 let gone = self.st.stash.clear();
+                self.forget_pictures(gone);
+            }
+            Act::ClipsClear => {
+                let gone = self.st.stash.clear_those(&self.st.clips);
                 self.forget_pictures(gone);
             }
             Act::TodoDone(i) => {
@@ -584,16 +596,7 @@ impl App {
             }
             Act::Speed(true) => {}
             Act::Speed(false) => self.st.speed.stop.store(true, std::sync::atomic::Ordering::Relaxed),
-            Act::Airplane(on) => {
-                self.st.net.airplane = Some(on);
-                if on {
-                    for x in [&mut self.st.net.wifi, &mut self.st.net.bluetooth] {
-                        *x = x.map(|_| false);
-                    }
-                }
-                self.switch(net::Cmd::Airplane(on));
-                self.dirty |= topic::NET;
-            }
+            Act::Airplane(on) => self.switch(net::Cmd::Airplane(on)),
             Act::Hotspot(on) => {
                 self.st.net.hotspot = Some(on);
                 self.switch(net::Cmd::Hotspot(on));
@@ -678,7 +681,7 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::MuteMicrophones(on));
             }
             Act::MuteApp(exe, on) => {
-                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe.eq_ignore_ascii_case(&exe)) {
                     s.muted = on;
                 }
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
@@ -859,7 +862,7 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::start_explorer();
+                    util::run(&util::explorer(), "", false);
                 }
             }),
         }
@@ -899,16 +902,14 @@ impl App {
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
-            Some(_) => {
-                self.close(false);
+            Some(i) => {
+                self.pick_window(after(w, w[i]));
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                // The first window that was opened, unless that one stays on top of everything and is in sight already.
+                self.pick_window(smooth_core::tasks::to_bring(w, &self.st.opened, wins::on_top).unwrap_or(w[0]));
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(smooth_core::tasks::to_bring(w, &self.st.opened, wins::on_top).unwrap_or(w[0]));
             }
         }
     }
@@ -970,9 +971,8 @@ impl App {
         let Some(w) = window else {
             return self.launch(id.to_string(), false, on);
         };
-        self.close(false);
+        self.pick_window(w);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
-        wins::activate(w);
     }
     /// Start an app. Its windows open on screen `on`, that of the bar or the panel it was started from.
     /// The window a question of Windows belongs to: the settings while they have the keyboard, or had it before a menu of ours.
@@ -1091,7 +1091,7 @@ impl App {
     /// Remember what was picked for what was typed.
     pub fn chose(&mut self, h: &Hit) {
         if let Some(what) = crate::search::habit(h) {
-            let typed = self.st.draft(Field::Search).to_string();
+            let typed = self.st.query(Field::Search).into_owned();
             self.st.habits.learn(&typed, what, util::now());
             self.unsaved.habits = true;
             self.after(Tick::Save, 500);
@@ -1165,7 +1165,7 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)), all_day: Some(m.is_none()) });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;
@@ -1291,7 +1291,13 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::named;
+    use super::{after, named};
+    #[test]
+    fn a_click_goes_to_another_window() {
+        assert_eq!(after(&[1, 2, 3], 1), 3, "the one at the back");
+        assert_eq!(after(&[3, 1, 2], 2), 1, "not the one in use, wherever it is");
+        assert_eq!(after(&[1], 1), 1);
+    }
     #[test]
     fn a_link_is_named_without_what_it_may_hide() {
         assert_eq!(named("https://zoom.example/j/123?pwd=secret"), "zoom.example");

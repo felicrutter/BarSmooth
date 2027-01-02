@@ -39,7 +39,7 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
-    /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
+    /// Caps Lock, or Num Lock with `true`, has just turned on, or off.
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
@@ -61,6 +61,8 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
+/// How the locks stood when the hook last saw them, Caps and then Num: 0 for never seen, else 1 off or 2 on.
+static LOCK_SEEN: (AtomicU8, AtomicU8) = (AtomicU8::new(0), AtomicU8::new(0));
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -74,6 +76,8 @@ pub fn since_snip() -> Option<u64> {
 }
 
 const SHIFTS: [VIRTUAL_KEY; 3] = [VK_LSHIFT, VK_RSHIFT, VK_SHIFT];
+/// How soon after a physical Win tap a tool may replay it, in milliseconds.
+const WIN_REPLAY_MS: u32 = 100;
 
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
@@ -85,6 +89,8 @@ struct Machine {
     win_async: bool,
     /// Hardware timestamp when `win` became true.
     win_at: u32,
+    /// When we last answered a standalone Win release by hand.
+    win_tap: Option<u32>,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
@@ -108,8 +114,6 @@ struct Machine {
     eaten: [bool; 256],
     /// Keys whose press the other programs got to see before we decided.
     shown: [bool; 256],
-    /// The others are being told that a Win key we have answered was let go. Who kept it back sends all of it only now.
-    answered: bool,
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -118,6 +122,7 @@ impl Default for Machine {
             by_hand: false,
             win_async: false,
             win_at: 0,
+            win_tap: None,
             used: false,
             kept: false,
             with: false,
@@ -132,7 +137,6 @@ impl Default for Machine {
             down: [false; 256],
             eaten: [false; 256],
             shown: [false; 256],
-            answered: false,
         }
     }
 }
@@ -230,14 +234,16 @@ impl Machine {
     fn step(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool) -> Verdict {
         let i = vk as usize & 255;
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) {
-            // Whoever keeps Win back for a moment sends it again while the finger is still on it. Without a finger on it,
-            // it is a press like any other: from a remote desktop, or the button of a mouse.
+            // Some tools send Win again while the finger is still on it. A separate injected press
+            // can be a real shortcut from a mouse or a remote desktop, so handle it until release.
             if injected && (self.win && self.by_hand || !down && !self.down[i]) {
                 return Verdict::default();
             }
             if down && !self.win {
                 self.by_hand = !injected;
             }
+        } else if down {
+            self.win_tap = None;
         }
         let was = std::mem::replace(&mut self.down[i], down);
         let mut out = self.decide(vk, down, was, injected, on, now);
@@ -258,7 +264,7 @@ impl Machine {
                 if down {
                     if !was && !self.win {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, injected && self.answered, now);
+                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
                         self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
                     }
                     if self.hidden {
@@ -268,6 +274,7 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    let tap = self.win_tap.take();
                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
                     self.used |= self.held_alt && !self.with;
                     // In a game Ctrl or Shift is often held for the game itself.
@@ -275,6 +282,12 @@ impl Machine {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
+                            // A tool may replay the whole tap after the finger is up. Windows still
+                            // needs the mask, but toggling our Start again would undo the first tap.
+                            if injected && tap.is_some_and(|t| now.wrapping_sub(t) <= WIN_REPLAY_MS) {
+                                return out;
+                            }
+                            self.win_tap = self.by_hand.then_some(now);
                             out.key = Some(Key::Win);
                         }
                     }
@@ -380,6 +393,9 @@ impl Machine {
             }
             if down {
                 self.used = true;
+            } else if !was {
+                // Another program kept the press, as the choice of screens does with the P of Win+P. So Win was not pressed alone.
+                self.kept = true;
             }
             if self.hidden {
                 self.win_at = now;
@@ -520,7 +536,7 @@ pub fn pasting_by_hand() -> bool {
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        let (mut passed, mut answered) = (None, false);
+        let mut passed = None;
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
@@ -548,11 +564,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
                 if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
-                    // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
-                    let was = GetKeyState(v.0 as i32) & 1 != 0;
-                    if down && !held(v) {
-                        // The key has not done its work yet.
-                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                    // A remapper may keep the key from Windows, and then the lock does not turn, whatever
+                    // the finger does. So the hint follows the lock, not the key: only when the state we are
+                    // told of has actually turned do we speak of it. Asking at the release as well is how a
+                    // thread that asks is told how the key stands, see the last time it turned.
+                    let (seen, lock) = if v == VK_NUMLOCK { (&LOCK_SEEN.1, true) } else { (&LOCK_SEEN.0, false) };
+                    let is = (GetKeyState(v.0 as i32) & 1) as u8 + 1;
+                    let was = seen.swap(is, Relaxed);
+                    if was != 0 && was != is {
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(lock, is == 2))));
                     }
                 }
                 let mods = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
@@ -614,18 +634,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     return LRESULT(1);
                 }
-                answered = v.mask && !down && !injected && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN);
             }
         }
-        if answered {
-            // Who kept Win back sends it while we wait here.
-            STATE.with_borrow_mut(|(m, _)| m.answered = true);
-        }
-        let r = passed.unwrap_or_else(|| CallNextHookEx(None, code, w, l));
-        if answered {
-            STATE.with_borrow_mut(|(m, _)| m.answered = false);
-        }
-        r
+        passed.unwrap_or_else(|| CallNextHookEx(None, code, w, l))
     }
 }
 
@@ -886,6 +897,20 @@ mod tests {
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
     }
     #[test]
+    fn letting_go_of_alt_after_a_choice_does_not_switch_twice() {
+        for choice in [Some(VK_RETURN), Some(VK_2), None] {
+            let mut m = Machine::default();
+            run(&mut m, &ALL, &[(ALT, true), (TAB, true), (TAB, false)]);
+            if let Some(k) = choice {
+                let v = run(&mut m, &On { switching: true, ..ALL }, &[(k.0, true)]);
+                assert_eq!(v[0].key, Some(Key::SwitchKey(k.0)));
+                assert!(run(&mut m, &ALL, &[(k.0, false)])[0].swallow);
+            }
+            // Enter, a number or a click has already closed the switcher.
+            assert_eq!(run(&mut m, &ALL, &[(ALT, false)])[0], Verdict { swallow: false, mask: true, key: None });
+        }
+    }
+    #[test]
     fn alt_tab_is_left_to_windows_where_only_it_can_switch() {
         let mut m = Machine::default();
         let locked = On { locked: true, ..ALL };
@@ -1010,6 +1035,23 @@ mod tests {
         assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: true, key: None });
     }
     #[test]
+    fn a_win_tap_replayed_after_release_masks_windows_without_toggling_twice() {
+        let toggle = Verdict { swallow: false, mask: true, key: Some(Key::Win) };
+        for win in [LWIN, VK_RWIN.0] {
+            let mut m = Machine::default();
+            let mut tap = |at: u32, injected| {
+                assert_eq!(m.step(win, true, &ALL, at.wrapping_sub(5), injected), Verdict::default());
+                m.step(win, false, &ALL, at, injected)
+            };
+            assert_eq!(tap(u32::MAX - 15, false), toggle);
+            assert_eq!(tap(15, true), Verdict { swallow: false, mask: true, key: None });
+            assert_eq!(tap(30, true), toggle, "only the first replay belongs to the physical tap");
+            assert_eq!(tap(60, false), toggle);
+            assert_eq!(tap(90, false), toggle, "two quick physical taps are two presses");
+            assert_eq!(tap(90 + WIN_REPLAY_MS + 10, true), toggle, "a later software tap stands alone");
+        }
+    }
+    #[test]
     fn a_win_key_sent_by_a_program() {
         let mut m = Machine::default();
         let mut sent = |vk, down| m.step(vk, down, &ALL, 0, true);
@@ -1025,24 +1067,17 @@ mod tests {
         assert_eq!(m.step(LWIN, false, &ALL, 0, false).key, Some(Key::Win));
     }
     #[test]
-    fn a_win_key_kept_back_until_it_is_let_go_counts_once() {
-        const V: u16 = VK_V.0;
-        // Alone, and after Win+V, of which the other program heard nothing.
-        for (keys, told) in [(&[(LWIN, true)][..], Some(Key::Win)), (&[(LWIN, true), (V, true), (V, false)], None)] {
-            let mut m = Machine::default();
-            run(&mut m, &ALL, keys);
-            assert_eq!(m.step(LWIN, false, &ALL, 100, false), Verdict { swallow: false, mask: true, key: told });
-            m.answered = true;
-            assert_eq!(m.step(LWIN, true, &ALL, 100, true), Verdict::default());
-            // Windows sees only this one, so its Start needs the meaningless key here too.
-            assert_eq!(m.step(LWIN, false, &ALL, 100, true), Verdict { swallow: false, mask: true, key: None });
-            m.answered = false;
-            // Afterwards a press is a press, whoever it comes from.
-            for sent in [false, true] {
-                m.step(LWIN, true, &ALL, 200, sent);
-                assert_eq!(m.step(LWIN, false, &ALL, 200, sent).key, Some(Key::Win));
-            }
+    fn a_key_that_someone_else_kept_is_not_win_alone() {
+        // While the choice of screens of Windows is open, it keeps the press of P in Win+P, and only its release gets here.
+        const P: u16 = VK_P.0;
+        let mut m = Machine::default();
+        let chord = [(LWIN, true), (P, true), (P, false), (LWIN, false)];
+        assert!(run(&mut m, &ALL, &chord).iter().all(|v| *v == Verdict::default()));
+        for _ in 0..2 {
+            let v = run(&mut m, &ALL, &[(LWIN, true), (P, false), (LWIN, false)]);
+            assert_eq!(v[2], Verdict { swallow: false, mask: true, key: None });
         }
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)])[1].key, Some(Key::Win), "Win alone still opens Start");
     }
     #[test]
     fn stray_win_release_does_not_open_start() {

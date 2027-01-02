@@ -25,7 +25,7 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
-    /// Direct2D has asked for a new device. The one of Direct3D may look healthy all the same.
+    /// Set when Direct2D asks for a new target even though the D3D device reports healthy (e.g. WARP).
     recreate: Cell<bool>,
 }
 
@@ -74,7 +74,6 @@ impl Gfx {
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
-    /// Remember it when an error asks for a new device.
     fn note<T>(&self, r: Result<T>) -> Result<T> {
         if r.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
             self.recreate.set(true);
@@ -84,7 +83,7 @@ impl Gfx {
     /// Call when the display changes or painting fails. Returns true when everything must be repainted.
     pub fn recover(&self) -> bool {
         unsafe {
-            if !self.recreate.get() && self.d3d.borrow().GetDeviceRemovedReason().is_ok() {
+            if self.d3d.borrow().GetDeviceRemovedReason().is_ok() && !self.recreate.get() {
                 return false;
             }
             let made = (|| -> Result<()> {
@@ -166,8 +165,11 @@ impl Layer {
         unsafe {
             let mut slot = self.surface.borrow_mut();
             if slot.is_none() {
-                let size = Size { Width: px.0 as f32, Height: px.1 as f32 };
-                let s = self.gfx.note(self.gfx.surfaces.CreateDrawingSurface(size, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied))?;
+                let s = self.gfx.note(self.gfx.surfaces.CreateDrawingSurface(
+                    Size { Width: px.0 as f32, Height: px.1 as f32 },
+                    DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                    DirectXAlphaMode::Premultiplied,
+                ))?;
                 self.brush.SetSurface(&s)?;
                 self.brush.SetStretch(CompositionStretch::None)?;
                 self.brush.SetHorizontalAlignmentRatio(0.0)?;
