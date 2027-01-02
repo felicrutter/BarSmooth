@@ -2,6 +2,13 @@
 
 `CHANGELOG.md` asıl Smooth'undur ve her sürümde değişir; çakışmasın diye bizimkiler burada durur.
 
+## v0.7.2-bar.2
+
+Düzeltildi:
+
+- Kapsül çubuğun ucundayken "İyi günler" paneli, yüzen paneller açıksa ekranın ortasında açılıyordu (Smooth 0.7.2 ile
+  gelen yeni kural bizimkini eziyordu). Yine kapsülün üstünde, tıklanan yerde açılır.
+
 ## v0.7.2-bar.1
 
 Smooth 0.7.2 ile birleşti. Smooth bu sürümde 160'tan fazla hata düzeltti.
